@@ -30,6 +30,7 @@ from ..game import (
     skill_cost,
     xp_to_next_level,
 )
+from ..help import get_command_help, get_contextual_help, get_help_text, get_quick_tips
 from ..keyboards import (
     challenge_keyboard,
     leaderboard_keyboard,
@@ -382,30 +383,35 @@ async def punish_player(
 
 
 @router.message(Command("start", "help"))
-async def help_command(message: Message, db: Database) -> None:
+async def help_command(message: Message, command: CommandObject, db: Database) -> None:
     if message.chat.type == "private":
-        await message.answer("سلام! من ربات Sampadac هستم. من را به گروه اضافه کن و برای فعال‌سازی بازی /join را بزن.")
+        await message.answer(
+            "سلام! من ربات <b>Sampadac</b> هستم. 🎓\n\n"
+            "من رو به گروه اضافه کن و برای فعال‌سازی بازی <code>/join</code> رو بزن.\n\n"
+            "برای راهنمای کامل: <code>/help</code>\n"
+            "برای راهنمای یه دستور خاص: <code>/help <دستور></code> (مثال: <code>/help daily</code>)",
+            parse_mode="HTML",
+        )
         return
+
     await register_current_group(message, db)
-    await message.answer(
-        "🎓 <b>Sampadac</b>\n\n"
-        "/join — عضویت در بازی\n"
-        "/profile — پروفایل و آمار\n"
-        "/daily — جایزهٔ روزانه\n"
-        "/question — سؤال روز\n"
-        "/skills — مهارت‌ها\n"
-        "/achievements — نشان‌ها | /title — عنوان پروفایل\n"
-        "/upgrade economy — ارتقای مهارت\n"
-        "/collect — دریافت درآمد آفلاین\n"
-        "/inventory — کیف وسایل | /shop — فروشگاه\n"
-        "/accept_mutes و /revoke_mutes — پذیرش یا لغو سکوت واقعی\n"
-        "/mute 30m و /unmute — سکوت و رفع سکوت (ویژهٔ مدیران گروه)\n"
-        "/challenge — روی پیام یک نفر ریپلای کن و چالش بده\n"
-        "/leaderboard — رتبه‌بندی XP، سکه، حضور، زنجیره، نشان و چالش\n"
-        "/shop و /buy coffee — فروشگاه | /inventory — کیف وسایل\n\n"
-        "یا بنویس: <b>استاد حاضر</b> یا <b>حاضر</b> 😎",
-        parse_mode="HTML",
-    )
+
+    # Check if user asked for specific command help
+    if command.args:
+        specific_help = get_command_help(command.args.strip())
+        if specific_help:
+            await message.answer(specific_help, parse_mode="HTML")
+            return
+        # If command not found, show general help with a note
+        await message.answer(
+            f"دستور «{html.escape(command.args.strip())}» پیدا نشد.\n\n"
+            f"{get_help_text()}",
+            parse_mode="HTML",
+        )
+        return
+
+    # Show full help
+    await message.answer(get_help_text(), parse_mode="HTML")
 
 
 @router.message(Command("join"))
