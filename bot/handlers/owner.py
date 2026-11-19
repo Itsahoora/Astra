@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
@@ -81,6 +82,10 @@ async def owner_toggle(callback: CallbackQuery, db: Database, bot: Bot, owner_id
     except (ValueError, AttributeError):
         await callback.answer("تنظیم نامعتبر است.", show_alert=True)
         return
+    known = {int(row["chat_id"]) for row in await db.groups()}
+    if chat_id not in known:
+        await callback.answer("این گروه در فهرست نیست.", show_alert=True)
+        return
     settings = await db.settings(chat_id)
     if key not in {"game_enabled", "pvp_enabled", "real_mutes_enabled", "bot_lockout_enabled"}:
         await callback.answer("این گزینه قابل تغییر نیست.", show_alert=True)
@@ -97,7 +102,7 @@ async def owner_toggle(callback: CallbackQuery, db: Database, bot: Bot, owner_id
             if member.status != "administrator" or not getattr(member, "can_restrict_members", False):
                 await callback.answer("اول به ربات دسترسی محدود کردن اعضا بده و دوباره امتحان کن.", show_alert=True)
                 return
-        except Exception:
+        except TelegramAPIError:
             await callback.answer("وضعیت دسترسی ربات قابل بررسی نیست؛ تنظیم روشن نشد.", show_alert=True)
             return
     if key == "real_mutes_enabled" and new_value == "1":
@@ -120,6 +125,10 @@ async def owner_cycle(callback: CallbackQuery, db: Database, owner_id: int) -> N
         chat_id = int(raw_chat_id)
     except (ValueError, AttributeError):
         await callback.answer("تنظیم نامعتبر است.", show_alert=True)
+        return
+    known = {int(row["chat_id"]) for row in await db.groups()}
+    if chat_id not in known:
+        await callback.answer("این گروه در فهرست نیست.", show_alert=True)
         return
     choices = {
         "bot_lockout_minutes": [5, 10, 15, 20, 30],

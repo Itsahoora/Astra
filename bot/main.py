@@ -18,6 +18,8 @@ from .database import Database
 from .handlers.group import router as group_router
 from .handlers.owner import router as owner_router
 
+logger = logging.getLogger(__name__)
+
 
 async def main() -> None:
     settings = load_settings()
@@ -60,7 +62,7 @@ async def main() -> None:
         scope=BotCommandScopeChat(chat_id=settings.owner_id),
     )
 
-    logging.info("School RPG is starting")
+    logger.info("School RPG is starting")
     try:
         await dp.start_polling(bot, db=db, owner_id=settings.owner_id, allowed_updates=dp.resolve_used_update_types())
     finally:

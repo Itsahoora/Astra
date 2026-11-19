@@ -3,7 +3,7 @@ from __future__ import annotations
 import html
 import json
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot, F, Router
@@ -42,7 +42,7 @@ def display_name(user) -> str:
 def format_duration(until: datetime | None) -> str:
     if not until:
         return ""
-    seconds = max(0, int((until - datetime.now(timezone.utc)).total_seconds()))
+    seconds = max(0, int((until - datetime.now(UTC)).total_seconds()))
     minutes, seconds = divmod(seconds, 60)
     return f"{minutes} دقیقه و {seconds} ثانیه" if seconds else f"{minutes} دقیقه"
 
@@ -60,8 +60,12 @@ async def get_active_player(message: Message, db: Database):
     if not player:
         await message.answer("اول باید عضو بازی بشی: /join 🎓")
         return None
+    settings = await db.settings(message.chat.id)
+    if settings["game_enabled"] != "1":
+        await message.answer("🎮 بازی فعلاً توسط مدیر غیرفعال است.")
+        return None
     until = parse_time(player["lock_until"])
-    if until and until > datetime.now(timezone.utc):
+    if until and until > datetime.now(UTC):
         await message.answer(f"🚪 فعلاً از امکانات بازی محرومی. زمان باقی‌مانده: {format_duration(until)}")
         return None
     if until:
@@ -85,7 +89,7 @@ async def apply_real_mute(bot: Bot, chat_id: int, target_id: int, minutes: int, 
             return False, "کاربر محافظت‌شده است."
         if target.status in {"creator", "administrator", "restricted", "left", "kicked"}:
             return False, "مدیران، سازنده و اعضای خارج‌شده قابل جریمه نیستند."
-        until = datetime.now(timezone.utc) + timedelta(minutes=max(1, min(minutes, 30)))
+        until = datetime.now(UTC) + timedelta(minutes=max(1, min(minutes, 30)))
         permissions = ChatPermissions(
             can_send_messages=False,
             can_send_audios=False,
@@ -138,7 +142,7 @@ async def punish_player(message: Message, bot: Bot, db: Database, player, settin
 
     base = int(settings["bot_lockout_minutes"])
     minutes = punishment_lock_minutes(int(player["resilience_skill"]), base_minutes=base)
-    until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+    until = datetime.now(UTC) + timedelta(minutes=minutes)
     await db.update_player(chat_id, user_id, {"lock_until": until.isoformat(timespec="seconds")})
     await db.audit(chat_id, "bot_lockout", target_id=user_id, details=f"{minutes} minutes")
     return f"🚪 {html.escape(display_name(message.from_user))} از امکانات بازی برای {minutes} دقیقه محروم شد!"
@@ -235,7 +239,7 @@ async def profile_command(message: Message, db: Database) -> None:
     if not player:
         return
     settings = await db.settings(message.chat.id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     collected_at = parse_time(player["last_passive_collect"]) or now
     hours = max(0, (now - collected_at).total_seconds() / 3600)
     income = passive_income(hours, int(player["business_skill"]), cap_hours=int(settings["passive_cap_hours"]))
@@ -342,7 +346,7 @@ async def question_answer(callback: CallbackQuery, db: Database) -> None:
         await callback.answer("اول باید عضو بازی باشی.", show_alert=True)
         return
     payload = json.loads(row["question_json"])
-    if parse_time(player["lock_until"]) and parse_time(player["lock_until"]) > datetime.now(timezone.utc):
+    if parse_time(player["lock_until"]) and parse_time(player["lock_until"]) > datetime.now(UTC):
         await callback.answer("تا پایان محرومیت نمی‌تونی از امکانات بازی استفاده کنی.", show_alert=True)
         return
     if not await db.answer_question(question_id):
@@ -368,7 +372,7 @@ async def collect_command(message: Message, db: Database) -> None:
     if not player:
         return
     settings = await db.settings(message.chat.id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     last = parse_time(player["last_passive_collect"]) or now
     hours = max(0, (now - last).total_seconds() / 3600)
     cap = int(settings["passive_cap_hours"])
@@ -531,7 +535,7 @@ async def challenge_callback(callback: CallbackQuery, db: Database) -> None:
         return
     for participant in (left, right):
         until = parse_time(participant["lock_until"])
-        if until and until > datetime.now(timezone.utc):
+        if until and until > datetime.now(UTC):
             await db.finish_challenge(challenge_id, "cancelled")
             await callback.answer("یکی از بازیکن‌ها در حال حاضر محروم است.", show_alert=True)
             return
@@ -568,10 +572,10 @@ async def attendance_message(message: Message, bot: Bot, db: Database, owner_id:
         await message.reply("برای اعلام حضور اول باید عضو بازی بشی: /join 🎓")
         return
     until = parse_time(player["lock_until"])
-    if until and until > datetime.now(timezone.utc):
+    if until and until > datetime.now(UTC):
         await message.reply(f"🚪 هنوز از امکانات بازی محرومی: {format_duration(until)}")
         return
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     last = parse_time(player["last_attendance"])
     if last and (now - last).total_seconds() < ATTENDANCE_COOLDOWN_SECONDS:
         remaining = ATTENDANCE_COOLDOWN_SECONDS - int((now - last).total_seconds())
