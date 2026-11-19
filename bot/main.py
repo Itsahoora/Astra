@@ -10,7 +10,6 @@ from aiogram.types import (
     BotCommand,
     BotCommandScopeAllGroupChats,
     BotCommandScopeAllPrivateChats,
-    BotCommandScopeChat,
 )
 
 from .config import load_settings
@@ -39,31 +38,39 @@ async def main() -> None:
     dp.include_router(group_router)
 
     group_commands = [
-        BotCommand(command="join", description="Join the school RPG"),
+        BotCommand(command="join", description="Join Sampadac"),
         BotCommand(command="profile", description="Your profile and stats"),
         BotCommand(command="daily", description="Claim today's reward"),
         BotCommand(command="question", description="Answer the daily question"),
         BotCommand(command="skills", description="View your skills"),
+        BotCommand(command="achievements", description="View achievements"),
+        BotCommand(command="title", description="Choose a profile title"),
         BotCommand(command="upgrade", description="Upgrade a skill"),
         BotCommand(command="collect", description="Collect offline income"),
         BotCommand(command="leaderboard", description="School leaderboard"),
         BotCommand(command="challenge", description="Invite a player to a challenge"),
+        BotCommand(command="mute", description="Mute a replied user (admins)"),
+        BotCommand(command="unmute", description="Unmute a replied user (admins)"),
         BotCommand(command="shop", description="Open the school shop"),
+        BotCommand(command="buy", description="Buy an item"),
         BotCommand(command="inventory", description="View your items"),
+        BotCommand(command="use", description="Use an item"),
+        BotCommand(command="accept_mutes", description="Opt in to game mutes"),
+        BotCommand(command="revoke_mutes", description="Withdraw mute consent"),
         BotCommand(command="help", description="Show game commands"),
     ]
-    await bot.set_my_commands(group_commands, scope=BotCommandScopeAllGroupChats())
-    await bot.set_my_commands(
-        [BotCommand(command="start", description="Start the bot"), BotCommand(command="help", description="Show help")],
-        scope=BotCommandScopeAllPrivateChats(),
-    )
-    await bot.set_my_commands(
-        [BotCommand(command="panel", description="Open your private owner settings")],
-        scope=BotCommandScopeChat(chat_id=settings.owner_id),
-    )
-
-    logger.info("School RPG is starting")
     try:
+        await bot.set_my_commands(group_commands, scope=BotCommandScopeAllGroupChats())
+        await bot.set_my_commands(
+            [
+                BotCommand(command="start", description="Start the bot"),
+                BotCommand(command="help", description="Show help"),
+                BotCommand(command="panel", description="Open private owner settings"),
+            ],
+            scope=BotCommandScopeAllPrivateChats(),
+        )
+
+        logger.info("Sampadac is starting")
         await dp.start_polling(bot, db=db, owner_id=settings.owner_id, allowed_updates=dp.resolve_used_update_types())
     finally:
         await bot.session.close()

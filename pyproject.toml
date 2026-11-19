@@ -1,6 +1,6 @@
 [project]
-name = "school-rpg-telegram-bot"
-version = "0.1.0"
+name = "sampadac-telegram-bot"
+version = "0.2.0"
 description = "Persian classroom RPG Telegram group bot"
 requires-python = ">=3.11"
 dependencies = [

@@ -1,1 +1,1 @@
-"""School RPG Telegram bot."""
+"""Sampadac Telegram bot."""
