@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,11 +105,51 @@ HELP_ENTRIES: list[HelpEntry] = [
     ),
     HelpEntry(
         command="leaderboard",
-        description="نمایش رتبه‌بندی‌ها (XP، سکه، حضور، زنجیره، نشان، چالش)",
+        description="نمایش رتبه‌بندی‌ها (XP، سکه، حضور، امتیاز، زنجیره، نشان، چالش)",
         usage="/leaderboard [دسته]",
-        examples=["/leaderboard", "/leaderboard coins", "/top"],
+        examples=["/leaderboard", "/leaderboard coins", "/leaderboard points", "/top"],
         category="social",
         aliases=["top"],
+    ),
+    HelpEntry(
+        command="rank",
+        description="نمایش رتبه فعلی، مزایا و نردبان کامل رتبه‌ها",
+        usage="/rank",
+        examples=["/rank"],
+        category="progression",
+        aliases=[],
+    ),
+    HelpEntry(
+        command="points",
+        description="نمایش امتیازهای خودت و جدول امتیاز هر فعالیت",
+        usage="/points",
+        examples=["/points"],
+        category="progression",
+        aliases=[],
+    ),
+    HelpEntry(
+        command="tag",
+        description="دیدن و انتخاب تگ پروفایل (تگ‌ها از فروشگاه یا با /grant مالک)",
+        usage="/tag",
+        examples=["/tag", "/tags"],
+        category="social",
+        aliases=["tags"],
+    ),
+    HelpEntry(
+        command="joke",
+        description="یک جوک کلاسی تصادفی 😄",
+        usage="/joke",
+        examples=["/joke", "/jok"],
+        category="social",
+        aliases=["jok"],
+    ),
+    HelpEntry(
+        command="tips",
+        description="نکات سریع برای پیشرفت در بازی",
+        usage="/tips",
+        examples=["/tips", "/hint"],
+        category="basic",
+        aliases=["hint", "hints"],
     ),
     HelpEntry(
         command="challenge",
@@ -186,15 +225,23 @@ HELP_ENTRIES: list[HelpEntry] = [
     ),
     HelpEntry(
         command="panel",
-        description="پنل تنظیمات مالک (فقط در چت خصوصی)",
+        description="پنل تنظیمات مالک (خصوصی یا گروه، فقط مالک)",
         usage="/panel",
         examples=["/panel"],
         category="owner",
         aliases=[],
     ),
     HelpEntry(
+        command="ownerhelp",
+        description="فهرست کامل قدرت‌های مالک با فرمت و آرگومان‌ها",
+        usage="/ownerhelp",
+        examples=["/ownerhelp", "/godhelp"],
+        category="owner",
+        aliases=["godhelp"],
+    ),
+    HelpEntry(
         command="adminstats",
-        description="آمار کلی ربات (فقط مالک در چت خصوصی)",
+        description="آمار کلی ربات (فقط مالک)",
         usage="/adminstats",
         examples=["/adminstats"],
         category="owner",
@@ -202,7 +249,7 @@ HELP_ENTRIES: list[HelpEntry] = [
     ),
     HelpEntry(
         command="adjust",
-        description="تغییر موجودی و XP بازیکن (فقط مالک در چت خصوصی)",
+        description="تغییر موجودی و XP بازیکن (فقط مالک)",
         usage="/adjust <group_id> <user_id> <coins> <xp>",
         examples=["/adjust -100123456 123456789 1000 500"],
         category="owner",
@@ -210,9 +257,81 @@ HELP_ENTRIES: list[HelpEntry] = [
     ),
     HelpEntry(
         command="broadcast",
-        description="ارسال پیام همگانی به همه گروه‌ها (فقط مالک در چت خصوصی)",
+        description="ارسال پیام همگانی به همه گروه‌ها (فقط مالک)",
         usage="/broadcast <متن>",
         examples=["/broadcast سلام دوستان!"],
+        category="owner",
+        aliases=[],
+    ),
+    HelpEntry(
+        command="give",
+        description="دادن (یا کم کردن) سکه و XP به بازیکن (فقط مالک)",
+        usage="/give [user_id] <coins> [xp] — در گروه ریپلای هم کار می‌کند",
+        examples=["/give 100 50 (ریپلای)", "/give 123456789 100"],
+        category="owner",
+        aliases=[],
+    ),
+    HelpEntry(
+        command="setpoints",
+        description="تنظیم امتیاز بازیکن (فقط مالک)",
+        usage="/setpoints [user_id] <N>",
+        examples=["/setpoints 50 (ریپلای)"],
+        category="owner",
+        aliases=[],
+    ),
+    HelpEntry(
+        command="setskill",
+        description="تنظیم سطح مهارت بازیکن ۰ تا ۱۰ (فقط مالک)",
+        usage="/setskill [user_id] <skill> <0-10>",
+        examples=["/setskill luck 10 (ریپلای)", "/setskill هوش 5"],
+        category="owner",
+        aliases=[],
+    ),
+    HelpEntry(
+        command="grant",
+        description="دادن تگ رایگان به بازیکن (فقط مالک)",
+        usage="/grant [user_id] <tag|all>",
+        examples=["/grant legend (ریپلای)", "/grant all"],
+        category="owner",
+        aliases=[],
+    ),
+    HelpEntry(
+        command="unlock",
+        description="باز کردن نشان برای بازیکن (فقط مالک)",
+        usage="/unlock [user_id] <achievement|all>",
+        examples=["/unlock first_attendance (ریپلای)", "/unlock all"],
+        category="owner",
+        aliases=[],
+    ),
+    HelpEntry(
+        command="giveitem",
+        description="دادن آیتم به بازیکن (فقط مالک)",
+        usage="/giveitem [user_id] <item> [count]",
+        examples=["/giveitem lottery 3 (ریپلای)"],
+        category="owner",
+        aliases=[],
+    ),
+    HelpEntry(
+        command="resetcooldown",
+        description="صفر کردن کول‌داون‌ها و محرومیت (فقط مالک)",
+        usage="/resetcooldown [user_id|all]",
+        examples=["/resetcooldown (ریپلای)", "/resetcooldown all"],
+        category="owner",
+        aliases=["resetcd"],
+    ),
+    HelpEntry(
+        command="forceevent",
+        description="شروع فوری یک رویداد گروهی (فقط مالک)",
+        usage="/forceevent <event_key> [minutes]",
+        examples=["/forceevent exam_day", "/forceevent school_holiday 30"],
+        category="owner",
+        aliases=[],
+    ),
+    HelpEntry(
+        command="setsetting",
+        description="تغییر هر تنظیم گروه از راه فرمان (فقط مالک)",
+        usage="/setsetting <key> <value>",
+        examples=["/setsetting attendance_probability 0.7", "/setsetting daily_coins 100"],
         category="owner",
         aliases=[],
     ),
@@ -280,7 +399,7 @@ def get_command_help(command: str) -> str | None:
             lines.append(f"📝 <b>توضیح:</b> {entry.description}")
             lines.append(f"⌨️ <b>نحوه استفاده:</b> <code>{entry.usage}</code>")
             if entry.examples:
-                lines.append(f"💡 <b>مثال‌ها:</b>")
+                lines.append("💡 <b>مثال‌ها:</b>")
                 for ex in entry.examples:
                     lines.append(f"   • <code>{ex}</code>")
             if entry.aliases:
@@ -314,8 +433,11 @@ def get_contextual_help(context: str) -> str:
             "• 🍀 شانس — شانس موفقیت رو بیشتر می‌کنه\n"
             "• 💸 اقتصاد — سکه‌های بیشتر می‌گیری\n"
             "• 🛡️ مقاومت — مدت محرومیت رو کم می‌کنه\n"
-            "• 🏃 فرار — شانس دوری از محرومیت\n\n"
-            "⏰ کول‌داون: ۵ دقیقه بین هر حضور"
+            "• 🏃 فرار — شانس دوری از محرومیت\n"
+            "• 🎯 تمرکز — کول‌داون کمتر (تا ۵۰٪)\n"
+            "• 🎨 خلاقیت — شانس آیتم رایگان در رویدادها\n\n"
+            "⏰ کول‌داون: ۵ دقیقه (با تمرکز و ⏰ ساعت زنگ‌دار کمتر می‌شه)\n"
+            "🎯 هر حضور موفق +۲ امتیاز هم داره (/points)"
         ),
         "daily": (
             "🎁 <b>جایزه روزانه</b>\n\n"
@@ -333,12 +455,16 @@ def get_contextual_help(context: str) -> str:
             "هر روز یک سؤال چهارگزینه‌ای داری.\n"
             "✅ جواب درست: +XP و +سکه\n"
             "❌ جواب غلط: هیچی نمی‌گیری (جریمه هم نداره)\n\n"
-            "🔧 مهارت موثر:\n"
-            "• 🧠 هوش — ۴ XP بیشتر برای هر سطح\n\n"
+            "🔧 مهارت‌های موثر:\n"
+            "• 🧠 هوش — ۴ XP بیشتر برای هر سطح\n"
+            "• 🎯 تمرکز — ۲ XP بیشتر برای هر سطح\n\n"
             "⚡ آیتم‌های مفید:\n"
             "• 🖊️ خودکار طلایی — جایزه دوبرابر\n"
-            "• ⚡ نوشابه انرژی‌زا — ۲۰٪ XP بیشتر\n\n"
-            "🎲 رویداد «امتحان غافلگیرانه» = XP اضافه!"
+            "• ⚡ نوشابه انرژی‌زا — ۲۰٪ XP بیشتر\n"
+            "• ✨ دوبرابر XP — همه XPها دوبرابر ۱ ساعت\n\n"
+            "🎲 رویداد «امتحان غافلگیرانه» = XP اضافه، «نمایشگاه علم» = دوبرابر!\n"
+            "💡 بعد از جواب، توضیح آموزشی سؤال رو هم می‌بینی.\n"
+            "🎯 جواب درست +۵ امتیاز (/points)"
         ),
         "skills": (
             "🧠 <b>مهارت‌ها</b>\n\n"
@@ -363,19 +489,25 @@ def get_contextual_help(context: str) -> str:
             "/inventory برای دیدن کیف\n"
             "/use <آیتم> برای استفاده\n\n"
             "📦 آیتم‌ها:\n"
+            "• 🍫 خوراکی (۱۵) — ۸ XP فوری\n"
             "• ☕ قهوه (۲۵) — ۱۵ XP فوری\n"
             "• 📓 دفترچه (۴۵) — ۳۰ XP فوری\n"
             "• 🍀 طلسم شانس (۶۰) — ۲۰ سکه اضافه حضور بعد\n"
             "• ⚡ نوشابه انرژی (۷۰) — ۲۰٪ XP بیشتر ۲۴ ساعته\n"
             "• 🎟️ برگه معافیت (۸۰) — جلوگیری از ۱ محرومیت\n"
             "• 🖊️ خودکار طلایی (۹۰) — جایزه سؤال دوبرابر\n"
-            "• 💎 کارت VIP (۱۲۰) — عنوان ویژه\n"
             "• 🍕 پیتزا (۱۰۰) — ۵۰ XP + ۲۰ سکه\n"
+            "• 💎 کارت VIP (۱۲۰) — عنوان ویژه\n"
             "• 📚 کتاب مرجع (۱۵۰) — ۱۰۰ XP\n"
+            "• ⏰ ساعت زنگ‌دار (۱۶۰) — کول‌داون حضور نصف، ۲۴ ساعته\n"
+            "• 🛡️ سپر محافظت (۱۸۰) — ۳ برگه معافیت یکجا\n"
             "• 🎰 بلیط شانس (۲۰۰) — ۱۰۰ تا ۵۰۰ سکه\n"
-            "• 🛡️ سپر محافظت (۱۸۰) — ۳ محرومیت\n"
+            "• 🎧 هدفون (۲۲۰) — درآمد آفلاین ۱.۵ برابر ۲۴ ساعته\n"
             "• ✨ دوبرابر XP (۲۵۰) — XP دوبرابر ۱ ساعته\n"
-            "• 🍀 شانس‌آور (۳۰۰) — ۱۰٪ شانس بیشتر ۲۴ ساعته"
+            "• 🍀 شانس‌آور (۳۰۰) — ۱۰٪ شانس بیشتر ۲۴ ساعته\n"
+            "• 🏷️ تگ‌های پروفایل (۱۵۰ تا ۵۰۰) — 😎🎮📚⚽🎨🤡🦉🔥\n\n"
+            "💡 تگ‌ها یک‌بار خرید می‌شن و با /tag انتخابشون کن.\n"
+            "🛒 توی /shop دکمهٔ خرید هر آیتم هست — لازم نیست اسم تایپ کنی!"
         ),
         "challenge": (
             "🎯 <b>چالش</b>\n\n"
@@ -383,8 +515,9 @@ def get_contextual_help(context: str) -> str:
             "حریف باید قبول کنه (دکمه «قبول چالش»).\n\n"
             "⚔️ محاسبه قدرت:\n"
             "سطح × ۲ + شانس + مقاومت + کاریزما + رندوم (۰-۱۲)\n\n"
-            "🏆 برنده: ۳۰ XP + ۲۵ سکه + کاریزما\n"
-            "🥈 بازنده: ۵ XP\n\n"
+            "🏆 برنده: ۳۰ XP + ۲۵ سکه + کاریزما + پاداش رتبه + 🎯 ۱۰ امتیاز\n"
+            "🥈 بازنده: ۵ XP + 🎯 ۲ امتیاز\n"
+            "🤝 شبکه‌سازی: هر سطح +۲ XP برای هر دو طرف\n\n"
             "⏳ کول‌داون: ۶ ساعت بین چالش‌ها\n"
             "🚫 حریف تکراری: ۲۴ ساعت"
         ),
@@ -422,6 +555,11 @@ def get_quick_tips() -> str:
         "• رویدادها رو از دست نده — جایزه‌های گروهی دارن",
         "• مهارت 🎯 تمرکز کول‌داون حضور رو کم می‌کنه",
         "• /leaderboard coins برای دیدن ثروتمندها",
+        "• 🎯 امتیاز جمع کن: حضور ۲، سؤال ۵، برد چالش ۱۰ — /points",
+        "• با بالا رفتن سطح، رتبه و پاداش‌هات بیشتر می‌شه — /rank",
+        "• تگ پروفایلت رو از /shop بخر و با /tag بزن",
+        "• 🎧 هدفون درآمد آفلاینت رو ۱.۵ برابر می‌کنه",
+        "• حوصله‌ات سر رفت؟ /joke بزن 😄",
         "",
         "موفق باشی! 😎",
     ]

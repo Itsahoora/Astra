@@ -51,6 +51,16 @@ PLAYER_MIGRATION_COLUMNS = {
     "homework_passes": "INTEGER NOT NULL DEFAULT 0",
     "golden_pen_charges": "INTEGER NOT NULL DEFAULT 0",
     "vip_card": "INTEGER NOT NULL DEFAULT 0",
+    "creativity_skill": "INTEGER NOT NULL DEFAULT 0",
+    "focus_skill": "INTEGER NOT NULL DEFAULT 0",
+    "networking_skill": "INTEGER NOT NULL DEFAULT 0",
+    "points": "INTEGER NOT NULL DEFAULT 0",
+    "questions_correct": "INTEGER NOT NULL DEFAULT 0",
+    "events_participated": "INTEGER NOT NULL DEFAULT 0",
+    "items_bought": "INTEGER NOT NULL DEFAULT 0",
+    "morning_attendance": "INTEGER NOT NULL DEFAULT 0",
+    "best_streak": "INTEGER NOT NULL DEFAULT 0",
+    "equipped_tag": "TEXT",
 }
 
 
@@ -157,6 +167,14 @@ class Database:
                     PRIMARY KEY (chat_id, user_id, title_id),
                     FOREIGN KEY (chat_id, user_id) REFERENCES players(chat_id, user_id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS player_tags (
+                    chat_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    tag_id TEXT NOT NULL,
+                    unlocked_at TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, user_id, tag_id),
+                    FOREIGN KEY (chat_id, user_id) REFERENCES players(chat_id, user_id) ON DELETE CASCADE
+                );
                 CREATE TABLE IF NOT EXISTS active_effects (
                     chat_id INTEGER NOT NULL,
                     user_id INTEGER NOT NULL,
@@ -248,15 +266,17 @@ class Database:
             if not cur.rowcount:
                 await db.rollback()
                 return None
+            from .game import POINTS
+
             winner_update = await db.execute(
-                "UPDATE players SET xp=xp+?,coins=coins+?,challenge_wins=challenge_wins+1 "
+                "UPDATE players SET xp=xp+?,coins=coins+?,challenge_wins=challenge_wins+1,points=points+? "
                 "WHERE chat_id=? AND user_id=?",
-                (winner_xp, winner_coins, challenge["chat_id"], winner_id),
+                (winner_xp, winner_coins, POINTS["challenge_win"], challenge["chat_id"], winner_id),
             )
             loser_update = await db.execute(
-                "UPDATE players SET xp=xp+?,challenge_losses=challenge_losses+1 "
+                "UPDATE players SET xp=xp+?,challenge_losses=challenge_losses+1,points=points+? "
                 "WHERE chat_id=? AND user_id=?",
-                (loser_xp, challenge["chat_id"], loser_id),
+                (loser_xp, POINTS["challenge_loss"], challenge["chat_id"], loser_id),
             )
             if winner_update.rowcount != 1 or loser_update.rowcount != 1:
                 await db.rollback()
@@ -536,13 +556,13 @@ class Database:
         self, chat_id: int, user_id: int, *, today: str, yesterday: str, base_coins: int, base_xp: int,
         streaks_enabled: bool = True,
     ) -> dict[str, int] | None:
-        from .game import daily_reward
+        from .game import POINTS, daily_reward
 
         db = await self.connect()
         try:
             await db.execute("BEGIN IMMEDIATE")
             cur = await db.execute(
-                "SELECT last_daily,daily_streak,xp FROM players WHERE chat_id=? AND user_id=?",
+                "SELECT last_daily,daily_streak,xp,best_streak FROM players WHERE chat_id=? AND user_id=?",
                 (chat_id, user_id),
             )
             player = await cur.fetchone()
@@ -557,16 +577,20 @@ class Database:
                 streak = 1
             reward = daily_reward(base_coins, base_xp, streak) if streaks_enabled else daily_reward(base_coins, base_xp, 1)
             await db.execute(
-                "UPDATE players SET last_daily=?,daily_streak=?,coins=coins+?,xp=xp+? "
+                "UPDATE players SET last_daily=?,daily_streak=?,coins=coins+?,xp=xp+?,points=points+?,"
+                "best_streak=MAX(best_streak,?) "
                 "WHERE chat_id=? AND user_id=?",
-                (today, streak, reward.coins, reward.xp, chat_id, user_id),
+                (today, streak, reward.coins, reward.xp, POINTS["daily"], streak, chat_id, user_id),
             )
             await self._write_transaction(
                 db, chat_id, user_id, coins_delta=reward.coins, xp_delta=reward.xp,
                 reason="daily_reward", details=f"streak={streak}",
             )
             await db.commit()
-            return {"coins": reward.coins, "xp": reward.xp, "streak": streak, "total_xp": int(player["xp"]) + reward.xp}
+            return {
+                "coins": reward.coins, "xp": reward.xp, "streak": streak,
+                "total_xp": int(player["xp"]) + reward.xp, "points": POINTS["daily"],
+            }
         finally:
             await db.close()
 
@@ -618,6 +642,14 @@ class Database:
             last = parse_time(player["last_passive_collect"]) or now_utc
             hours = max(0, (now_utc - last).total_seconds() / 3600)
             amount = passive_income(hours, int(player["business_skill"]), cap_hours=cap_hours)
+            cur = await db.execute(
+                "SELECT expires_at FROM active_effects WHERE chat_id=? AND user_id=? AND effect='headphones'",
+                (chat_id, user_id),
+            )
+            headphones = await cur.fetchone()
+            headphones_until = parse_time(headphones["expires_at"]) if headphones else None
+            if headphones_until and headphones_until > now_utc:
+                amount = round(amount * 1.5)
             if amount <= 0:
                 await db.rollback()
                 return 0
@@ -673,8 +705,9 @@ class Database:
         game_only_punishment: bool = False,
         local_hour: int,
         cooldown_seconds: int = 300,
+        event_active: bool = False,
     ) -> dict[str, Any] | None:
-        from .game import attendance_probability
+        from .game import POINTS, attendance_probability
 
         db = await self.connect()
         try:
@@ -688,6 +721,17 @@ class Database:
                 await db.rollback()
                 return None
             now_utc = now.astimezone(UTC)
+            cur = await db.execute(
+                "SELECT effect,expires_at FROM active_effects WHERE chat_id=? AND user_id=?",
+                (chat_id, user_id),
+            )
+            effects: dict[str, datetime | None] = {}
+            for row in await cur.fetchall():
+                expires = parse_time(row["expires_at"])
+                if expires and expires > now_utc:
+                    effects[row["effect"]] = expires
+            if "alarm" in effects:
+                cooldown_seconds = max(60, cooldown_seconds // 2)
             last = parse_time(player["last_attendance"])
             if last:
                 elapsed = (now_utc - last).total_seconds()
@@ -695,7 +739,10 @@ class Database:
                     await db.rollback()
                     return {"status": "cooldown", "remaining": int(cooldown_seconds - elapsed)}
 
-            succeeded = roll < attendance_probability(base_probability, int(player["luck_skill"]))
+            probability = attendance_probability(base_probability, int(player["luck_skill"]))
+            if "lucky_charm" in effects:
+                probability = min(0.95, probability + 0.10)
+            succeeded = roll < probability
             status = "success" if succeeded else "punished"
             xp_gain = reward_xp + bonus_xp if succeeded else 0
             coins_gain = reward_coins + bonus_coins if succeeded else 0
@@ -713,24 +760,24 @@ class Database:
                     status = "escaped"
             survived = succeeded or status in {"protected", "escaped"}
 
-            cur = await db.execute(
-                "SELECT expires_at FROM active_effects WHERE chat_id=? AND user_id=? AND effect='energy'",
-                (chat_id, user_id),
-            )
-            energy = await cur.fetchone()
-            energy_until = parse_time(energy["expires_at"]) if energy else None
-            if succeeded and energy_until and energy_until > now_utc:
+            if succeeded and "energy" in effects:
                 xp_gain = round(xp_gain * 1.2)
+            if succeeded and "double_xp" in effects:
+                xp_gain *= 2
 
+            points_gain = POINTS["attendance"] if succeeded else 0
+            event_participation = int(succeeded and event_active)
             await db.execute(
                 "UPDATE players SET last_attendance=?,last_active=?,attendance_attempts=attendance_attempts+1,"
                 "attendance_successes=attendance_successes+?,survived_attempts=survived_attempts+?,"
-                "night_attendance=night_attendance+?,"
+                "night_attendance=night_attendance+?,morning_attendance=morning_attendance+?,"
+                "events_participated=events_participated+?,points=points+?,"
                 "attendance_charms=?,homework_passes=?,xp=xp+?,coins=coins+? "
                 "WHERE chat_id=? AND user_id=?",
                 (
                     now_utc.isoformat(timespec="seconds"), now_utc.isoformat(timespec="seconds"),
-                    int(succeeded), int(survived), int(0 <= local_hour < 5), charm_count, homework_passes,
+                    int(succeeded), int(survived), int(0 <= local_hour < 5), int(5 <= local_hour < 8),
+                    event_participation, points_gain, charm_count, homework_passes,
                     xp_gain, coins_gain, chat_id, user_id,
                 ),
             )
@@ -741,8 +788,8 @@ class Database:
                 )
             await db.commit()
             return {
-                "status": status, "xp": xp_gain, "coins": coins_gain, "probability":
-                    attendance_probability(base_probability, int(player["luck_skill"])),
+                "status": status, "xp": xp_gain, "coins": coins_gain,
+                "probability": probability, "points": points_gain,
             }
         finally:
             await db.close()
@@ -937,6 +984,133 @@ class Database:
         finally:
             await db.close()
 
+    async def player_tags(self, chat_id: int, user_id: int) -> list[str]:
+        db = await self.connect()
+        try:
+            cur = await db.execute(
+                "SELECT tag_id FROM player_tags WHERE chat_id=? AND user_id=? ORDER BY unlocked_at",
+                (chat_id, user_id),
+            )
+            return [str(row["tag_id"]) for row in await cur.fetchall()]
+        finally:
+            await db.close()
+
+    async def grant_tag(self, chat_id: int, user_id: int, tag_id: str) -> bool:
+        from .game import TAGS
+
+        if tag_id not in TAGS:
+            return False
+        db = await self.connect()
+        try:
+            cur = await db.execute(
+                "INSERT OR IGNORE INTO player_tags(chat_id,user_id,tag_id,unlocked_at) VALUES(?,?,?,?)",
+                (chat_id, user_id, tag_id, utc_now()),
+            )
+            await db.commit()
+            return cur.rowcount > 0
+        finally:
+            await db.close()
+
+    async def equip_tag(self, chat_id: int, user_id: int, tag_id: str | None) -> bool:
+        db = await self.connect()
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+            if tag_id is not None:
+                cur = await db.execute(
+                    "SELECT 1 FROM player_tags WHERE chat_id=? AND user_id=? AND tag_id=?",
+                    (chat_id, user_id, tag_id),
+                )
+                if not await cur.fetchone():
+                    await db.rollback()
+                    return False
+            cur = await db.execute(
+                "UPDATE players SET equipped_tag=? WHERE chat_id=? AND user_id=?",
+                (tag_id, chat_id, user_id),
+            )
+            if not cur.rowcount:
+                await db.rollback()
+                return False
+            await db.commit()
+            return True
+        finally:
+            await db.close()
+
+    async def clear_cooldowns(self, chat_id: int, user_id: int | None = None) -> int:
+        """Owner power: reset attendance/question/challenge/daily timers for one player or everyone."""
+        db = await self.connect()
+        try:
+            query = (
+                "UPDATE players SET last_attendance=NULL,last_question=NULL,last_challenge_at=NULL,"
+                "last_daily=NULL,lock_until=NULL WHERE chat_id=?"
+            )
+            params: tuple[Any, ...] = (chat_id,)
+            if user_id is not None:
+                query += " AND user_id=?"
+                params += (user_id,)
+            cur = await db.execute(query, params)
+            await db.commit()
+            return cur.rowcount
+        finally:
+            await db.close()
+
+    async def set_skill_level(self, chat_id: int, user_id: int, skill_key: str, level: int) -> bool:
+        from .game import SKILLS
+
+        if skill_key not in SKILLS or not 0 <= level <= 10:
+            raise ValueError("Invalid skill level")
+        column = f"{skill_key}_skill"
+        db = await self.connect()
+        try:
+            cur = await db.execute(
+                f"UPDATE players SET {column}=? WHERE chat_id=? AND user_id=?",
+                (level, chat_id, user_id),
+            )
+            await db.commit()
+            return cur.rowcount == 1
+        finally:
+            await db.close()
+
+    async def start_event_now(
+        self, chat_id: int, event_key: str, *, duration_minutes: int, reward_coins: int, reward_xp: int,
+    ) -> dict[str, Any] | None:
+        """Owner power: force-start an event immediately, bypassing the frequency gate."""
+        from .game import GROUP_EVENTS
+
+        if event_key not in GROUP_EVENTS:
+            return None
+        now = datetime.now(UTC)
+        db = await self.connect()
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+            ends_at = now + timedelta(minutes=max(1, duration_minutes))
+            await db.execute(
+                "INSERT INTO group_events(chat_id,event_key,started_at,ends_at,reward_coins,reward_xp) "
+                "VALUES(?,?,?,?,?,?)",
+                (
+                    chat_id, event_key, now.isoformat(timespec="seconds"),
+                    ends_at.isoformat(timespec="seconds"), reward_coins, reward_xp,
+                ),
+            )
+            holiday_players = 0
+            if event_key == "school_holiday":
+                cur = await db.execute("SELECT user_id FROM players WHERE chat_id=?", (chat_id,))
+                for row in await cur.fetchall():
+                    await db.execute(
+                        "UPDATE players SET coins=coins+?,xp=xp+? WHERE chat_id=? AND user_id=?",
+                        (reward_coins, reward_xp, chat_id, row["user_id"]),
+                    )
+                    await self._write_transaction(
+                        db, chat_id, int(row["user_id"]), coins_delta=reward_coins, xp_delta=reward_xp,
+                        reason="school_holiday",
+                    )
+                    holiday_players += 1
+            cur = await db.execute("SELECT * FROM group_events WHERE id=last_insert_rowid()")
+            event = await cur.fetchone()
+            await db.commit()
+            return {"event": event, "started": True, "holiday_players": holiday_players}
+        finally:
+            await db.close()
+
     async def active_effect(self, chat_id: int, user_id: int, effect: str) -> aiosqlite.Row | None:
         db = await self.connect()
         try:
@@ -956,7 +1130,8 @@ class Database:
         try:
             cur = await db.execute(
                 "SELECT attendance_attempts,attendance_successes,survived_attempts,daily_streak,"
-                "challenge_wins,challenge_losses "
+                "challenge_wins,challenge_losses,questions_correct,events_participated,items_bought,"
+                "morning_attendance,night_attendance,best_streak,points "
                 "FROM players WHERE chat_id=? AND user_id=?",
                 (chat_id, user_id),
             )
@@ -968,15 +1143,13 @@ class Database:
                 (chat_id, user_id),
             )
             achievements = int((await cur.fetchone())[0])
-            return {
-                "attendance_attempts": int(player["attendance_attempts"]),
-                "attendance_successes": int(player["attendance_successes"]),
-                "survived_attempts": int(player["survived_attempts"]),
-                "daily_streak": int(player["daily_streak"]),
-                "challenge_wins": int(player["challenge_wins"]),
-                "challenge_losses": int(player["challenge_losses"]),
-                "achievements": achievements,
-            }
+            stats = {name: int(player[name]) for name in (
+                "attendance_attempts", "attendance_successes", "survived_attempts", "daily_streak",
+                "challenge_wins", "challenge_losses", "questions_correct", "events_participated",
+                "items_bought", "morning_attendance", "night_attendance", "best_streak", "points",
+            )}
+            stats["achievements"] = achievements
+            return stats
         finally:
             await db.close()
 
@@ -998,18 +1171,20 @@ class Database:
             "xp": "p.xp DESC,p.coins DESC",
             "level": "p.xp DESC,p.coins DESC",
             "coins": "p.coins DESC,p.xp DESC",
-            "attendance": "p.attendance_attempts DESC,p.xp DESC",
+            "attendance": "p.attendance_successes DESC,p.xp DESC",
             "streak": "p.daily_streak DESC,p.xp DESC",
             "achievements": "achievement_count DESC,p.xp DESC",
             "pvp": "p.challenge_wins DESC,p.xp DESC",
+            "points": "p.points DESC,p.xp DESC",
         }
         if category not in order_by:
             raise ValueError("Unknown leaderboard category")
         db = await self.connect()
         try:
             cur = await db.execute(
-                "SELECT p.user_id,p.first_name,p.xp,p.coins,p.daily_streak,p.attendance_attempts,"
-                "p.challenge_wins,p.equipped_title,(SELECT COUNT(*) FROM player_achievements a "
+                "SELECT p.user_id,p.first_name,p.xp,p.coins,p.points,p.daily_streak,p.attendance_attempts,"
+                "p.attendance_successes,p.challenge_wins,p.equipped_title,p.equipped_tag,"
+                "(SELECT COUNT(*) FROM player_achievements a "
                 "WHERE a.chat_id=p.chat_id AND a.user_id=p.user_id) AS achievement_count "
                 f"FROM players p WHERE p.chat_id=? ORDER BY {order_by[category]} LIMIT ? OFFSET ?",
                 (chat_id, limit, offset),
@@ -1018,32 +1193,11 @@ class Database:
         finally:
             await db.close()
 
-    async def create_question(self, chat_id: int, user_id: int, question_json: str) -> int:
-        db = await self.connect()
-        try:
-            cur = await db.execute(
-                "INSERT INTO questions(chat_id,user_id,question_json,created_at) VALUES(?,?,?,?)",
-                (chat_id, user_id, question_json, utc_now()),
-            )
-            await db.commit()
-            return int(cur.lastrowid)
-        finally:
-            await db.close()
-
     async def question(self, question_id: int) -> aiosqlite.Row | None:
         db = await self.connect()
         try:
             cur = await db.execute("SELECT * FROM questions WHERE id=?", (question_id,))
             return await cur.fetchone()
-        finally:
-            await db.close()
-
-    async def answer_question(self, question_id: int) -> bool:
-        db = await self.connect()
-        try:
-            cur = await db.execute("UPDATE questions SET answered=1 WHERE id=? AND answered=0", (question_id,))
-            await db.commit()
-            return cur.rowcount > 0
         finally:
             await db.close()
 
@@ -1100,16 +1254,25 @@ class Database:
                         (chat_id, user_id),
                     )
                 cur = await db.execute(
-                    "SELECT expires_at FROM active_effects WHERE chat_id=? AND user_id=? AND effect='energy'",
+                    "SELECT effect,expires_at FROM active_effects WHERE chat_id=? AND user_id=? "
+                    "AND effect IN ('energy','double_xp')",
                     (chat_id, user_id),
                 )
-                energy = await cur.fetchone()
-                energy_until = parse_time(energy["expires_at"]) if energy else None
-                if energy_until and energy_until > datetime.now(UTC):
+                now_utc = datetime.now(UTC)
+                active = {
+                    row["effect"] for row in await cur.fetchall()
+                    if (expires := parse_time(row["expires_at"])) and expires > now_utc
+                }
+                if "energy" in active:
                     xp_gain = round(xp_gain * 1.2)
+                if "double_xp" in active:
+                    xp_gain *= 2
+                from .game import POINTS
+
                 await db.execute(
-                    "UPDATE players SET xp=xp+?,coins=coins+? WHERE chat_id=? AND user_id=?",
-                    (xp_gain, coins_gain, chat_id, user_id),
+                    "UPDATE players SET xp=xp+?,coins=coins+?,questions_correct=questions_correct+1,"
+                    "points=points+? WHERE chat_id=? AND user_id=?",
+                    (xp_gain, coins_gain, POINTS["question"], chat_id, user_id),
                 )
                 await self._write_transaction(
                     db, chat_id, user_id, xp_delta=xp_gain, coins_delta=coins_gain,
@@ -1199,7 +1362,7 @@ class Database:
             await db.close()
 
     async def purchase_item(self, chat_id: int, user_id: int, item: str) -> bool:
-        from .game import ITEMS
+        from .game import ITEMS, tag_id_from_item
 
         definition = ITEMS.get(item)
         if not definition:
@@ -1208,8 +1371,25 @@ class Database:
         db = await self.connect()
         try:
             await db.execute("BEGIN IMMEDIATE")
+            tag_id = tag_id_from_item(item)
+            if tag_id:
+                cur = await db.execute(
+                    "SELECT 1 FROM player_tags WHERE chat_id=? AND user_id=? AND tag_id=?",
+                    (chat_id, user_id, tag_id),
+                )
+                if await cur.fetchone():
+                    await db.rollback()
+                    return False
+                cur = await db.execute(
+                    "SELECT 1 FROM inventory WHERE chat_id=? AND user_id=? AND item=? AND quantity>0",
+                    (chat_id, user_id, item),
+                )
+                if await cur.fetchone():
+                    await db.rollback()
+                    return False
             cur = await db.execute(
-                "UPDATE players SET coins=coins-? WHERE chat_id=? AND user_id=? AND coins>=?",
+                "UPDATE players SET coins=coins-?,items_bought=items_bought+1 "
+                "WHERE chat_id=? AND user_id=? AND coins>=?",
                 (cost, chat_id, user_id, cost),
             )
             if not cur.rowcount:
@@ -1228,11 +1408,13 @@ class Database:
         finally:
             await db.close()
 
-    async def use_item(self, chat_id: int, user_id: int, item: str) -> bool:
-        from .game import ITEMS
+    async def use_item(self, chat_id: int, user_id: int, item: str) -> dict[str, Any] | None:
+        import random
+
+        from .game import ITEMS, tag_id_from_item
 
         if item not in ITEMS:
-            return False
+            return None
         db = await self.connect()
         try:
             await db.execute("BEGIN IMMEDIATE")
@@ -1243,36 +1425,40 @@ class Database:
             )
             if not cur.rowcount:
                 await db.rollback()
-                return False
+                return None
             await db.execute(
                 "DELETE FROM inventory WHERE chat_id=? AND user_id=? AND item=? AND quantity<=0",
                 (chat_id, user_id, item),
             )
-            xp_gain = {"coffee": 15, "notebook": 30}.get(item, 0)
+            xp_gain = {"coffee": 15, "notebook": 30, "snack": 8, "pizza": 50, "book": 100}.get(item, 0)
+            coins_gain = 0
+            effect_name: str | None = None
+            effect_hours = 0
+            effect_cap_hours = 0
+            detail = ""
             if item == "charm":
                 await db.execute(
                     "UPDATE players SET attendance_charms=attendance_charms+1 WHERE chat_id=? AND user_id=?",
                     (chat_id, user_id),
                 )
-            elif item == "energy":
-                now = datetime.now(UTC)
-                cur = await db.execute(
-                    "SELECT expires_at FROM active_effects WHERE chat_id=? AND user_id=? AND effect='energy'",
-                    (chat_id, user_id),
-                )
-                current = await cur.fetchone()
-                expiry = parse_time(current["expires_at"]) if current else None
-                start = expiry if expiry and expiry > now else now
-                end = min(start + timedelta(hours=24), now + timedelta(hours=48))
+            elif item == "pizza":
+                coins_gain = 20
+            elif item == "lottery":
+                coins_gain = random.randint(100, 500)
+                detail = f"prize={coins_gain}"
+            elif item in {"energy", "double_xp", "lucky_charm", "headphones", "alarm"}:
+                effect_name = item
+                if item == "energy":
+                    effect_hours, effect_cap_hours = 24, 48
+                elif item == "double_xp":
+                    effect_hours, effect_cap_hours = 1, 3
+                else:
+                    effect_hours, effect_cap_hours = 24, 48
+            elif item in {"pass", "shield"}:
+                amount = 3 if item == "shield" else 1
                 await db.execute(
-                    "INSERT INTO active_effects(chat_id,user_id,effect,expires_at,charges) VALUES(?,?, 'energy', ?,0) "
-                    "ON CONFLICT(chat_id,user_id,effect) DO UPDATE SET expires_at=excluded.expires_at",
-                    (chat_id, user_id, end.isoformat(timespec="seconds")),
-                )
-            elif item == "pass":
-                await db.execute(
-                    "UPDATE players SET homework_passes=MIN(homework_passes+1,10) WHERE chat_id=? AND user_id=?",
-                    (chat_id, user_id),
+                    "UPDATE players SET homework_passes=MIN(homework_passes+?,10) WHERE chat_id=? AND user_id=?",
+                    (amount, chat_id, user_id),
                 )
             elif item == "pen":
                 await db.execute(
@@ -1289,16 +1475,39 @@ class Database:
                     "INSERT OR IGNORE INTO player_titles(chat_id,user_id,title_id,unlocked_at) VALUES(?,?,?,?)",
                     (chat_id, user_id, "vip", utc_now()),
                 )
-            if xp_gain:
+            elif (tag_id := tag_id_from_item(item)) is not None:
                 await db.execute(
-                    "UPDATE players SET xp=xp+? WHERE chat_id=? AND user_id=?",
-                    (xp_gain, chat_id, user_id),
+                    "INSERT OR IGNORE INTO player_tags(chat_id,user_id,tag_id,unlocked_at) VALUES(?,?,?,?)",
+                    (chat_id, user_id, tag_id, utc_now()),
+                )
+                detail = f"tag={tag_id}"
+            if effect_name:
+                now = datetime.now(UTC)
+                cur = await db.execute(
+                    "SELECT expires_at FROM active_effects WHERE chat_id=? AND user_id=? AND effect=?",
+                    (chat_id, user_id, effect_name),
+                )
+                current = await cur.fetchone()
+                expiry = parse_time(current["expires_at"]) if current else None
+                start = expiry if expiry and expiry > now else now
+                end = min(start + timedelta(hours=effect_hours), now + timedelta(hours=effect_cap_hours))
+                await db.execute(
+                    "INSERT INTO active_effects(chat_id,user_id,effect,expires_at,charges) VALUES(?,?,?,?,0) "
+                    "ON CONFLICT(chat_id,user_id,effect) DO UPDATE SET expires_at=excluded.expires_at",
+                    (chat_id, user_id, effect_name, end.isoformat(timespec="seconds")),
+                )
+                detail = f"until={end.isoformat(timespec='seconds')}"
+            if xp_gain or coins_gain:
+                await db.execute(
+                    "UPDATE players SET xp=xp+?,coins=coins+? WHERE chat_id=? AND user_id=?",
+                    (xp_gain, coins_gain, chat_id, user_id),
                 )
             await self._write_transaction(
-                db, chat_id, user_id, xp_delta=xp_gain, item=item, reason="item_use",
+                db, chat_id, user_id, xp_delta=xp_gain, coins_delta=coins_gain, item=item,
+                reason="item_use", details=detail or None,
             )
             await db.commit()
-            return True
+            return {"xp": xp_gain, "coins": coins_gain, "effect": effect_name, "detail": detail}
         finally:
             await db.close()
 

@@ -8,27 +8,86 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import CallbackQuery, Message
 
 from ..database import Database
+from ..game import ACHIEVEMENTS, GROUP_EVENTS, ITEMS, SKILL_ALIASES, SKILLS, TAGS
 from ..keyboards import owner_group_keyboard, owner_groups_keyboard
 
 router = Router(name="owner_controls")
 
-
 def is_owner_private(user_id: int, chat_type: str, owner_id: int) -> bool:
     return user_id == owner_id and chat_type == "private"
 
+def is_owner_message(message: Message, owner_id: int) -> bool:
+    return bool(message.from_user) and message.from_user.id == owner_id
+
+def resolve_owner_target(message: Message, parts: list[str]) -> tuple[int, int, list[str]] | None:
+    """Group: reply target or first arg is user_id. Private: group_id user_id prefix."""
+    if message.chat.type in {"group", "supergroup"}:
+        replied = message.reply_to_message
+        if replied and replied.from_user and not replied.from_user.is_bot:
+            return message.chat.id, replied.from_user.id, parts
+        if not parts:
+            return None
+        try:
+            return message.chat.id, int(parts[0]), parts[1:]
+        except ValueError:
+            return None
+    if len(parts) < 2:
+        return None
+    try:
+        return int(parts[0]), int(parts[1]), parts[2:]
+    except ValueError:
+        return None
+
+def resolve_owner_chat(message: Message, parts: list[str]) -> tuple[int, list[str]] | None:
+    """Group: current chat. Private: first arg is group_id."""
+    if message.chat.type in {"group", "supergroup"}:
+        return message.chat.id, parts
+    if not parts:
+        return None
+    try:
+        return int(parts[0]), parts[1:]
+    except ValueError:
+        return None
 
 @router.message(Command("panel"))
 async def owner_panel(message: Message, db: Database, owner_id: int) -> None:
-    if message.chat.type != "private" or not message.from_user or message.from_user.id != owner_id:
+    if not is_owner_message(message, owner_id):
         # Do not expose whether an owner account is configured.
         return
     groups = await db.groups()
     await message.answer(
         "🛠️ <b>پنل تنظیمات Sampadac</b>\n\n"
-        "این پنل خصوصی است و فقط حساب مالک ربات به آن دسترسی دارد.\n"
+        "این پنل فقط برای حساب مالک ربات است (خصوصی یا گروه).\n"
         "یک گروه را انتخاب کن.\n"
-        "فرمان‌های مالک در همین گفت‌وگوی خصوصی: /adminstats، /adjust و /broadcast",
+        "فرمان‌های مالک: /adminstats، /adjust، /broadcast و /ownerhelp برای قدرت‌های ویژه",
         reply_markup=owner_groups_keyboard(groups),
+        parse_mode="HTML",
+    )
+
+@router.message(Command("ownerhelp", "godhelp"))
+async def owner_help(message: Message, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    await message.answer(
+        "👑 <b>قدرت‌های مالک — دسترسی نامحدود</b>\n\n"
+        "در گروه: روی پیام بازیکن ریپلای کن یا شناسه‌اش را بده.\n"
+        "در خصوصی: اول شناسهٔ گروه، بعد شناسهٔ بازیکن.\n\n"
+        "💰 <code>/give [user] coins [xp]</code> — سکه/XP بده (یا کم کن)\n"
+        "🎯 <code>/setpoints [user] N</code> — امتیاز را تنظیم کن\n"
+        "🧠 <code>/setskill [user] skill 0-10</code> — سطح مهارت\n"
+        "🏷️ <code>/grant [user] tag|all</code> — تگ رایگان بده\n"
+        "🏅 <code>/unlock [user] achievement|all</code> — نشان بده\n"
+        "🎒 <code>/giveitem [user] item [count]</code> — آیتم بده\n"
+        "⏳ <code>/resetcooldown [user|all]</code> — صفر کردن کول‌داون‌ها و محرومیت\n"
+        "🎲 <code>/forceevent event_key [minutes]</code> — شروع فوری رویداد\n"
+        "⚙️ <code>/setsetting key value</code> — تغییر هر تنظیم گروه\n"
+        "📊 <code>/adminstats</code> | 💰 <code>/adjust group user coins xp</code> | 📣 <code>/broadcast متن</code>\n\n"
+        f"🎲 رویدادها: {', '.join(GROUP_EVENTS)}\n"
+        f"🧠 مهارت‌ها: {', '.join(SKILLS)}\n"
+        f"🏷️ تگ‌ها: {', '.join(TAGS)}\n"
+        f"🏅 نشان‌ها: {', '.join(ACHIEVEMENTS)}\n"
+        f"🎒 آیتم‌ها: {', '.join(ITEMS)}\n\n"
+        "💡 مالک در بازی هم محدود نمی‌شود: بدون کول‌داون، بدون محرومیت، چالش با همه.",
         parse_mode="HTML",
     )
 
@@ -182,7 +241,7 @@ async def owner_no_groups(callback: CallbackQuery, owner_id: int) -> None:
 
 @router.message(Command("adminstats"))
 async def owner_stats(message: Message, db: Database, owner_id: int) -> None:
-    if not message.from_user or not is_owner_private(message.from_user.id, message.chat.type, owner_id):
+    if not is_owner_message(message, owner_id):
         return
     stats = await db.statistics()
     await message.answer(
@@ -197,7 +256,7 @@ async def owner_stats(message: Message, db: Database, owner_id: int) -> None:
 
 @router.message(Command("adjust"))
 async def owner_adjust(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
-    if not message.from_user or not is_owner_private(message.from_user.id, message.chat.type, owner_id):
+    if not is_owner_message(message, owner_id):
         return
     parts = (command.args or "").split()
     if len(parts) != 4:
@@ -226,7 +285,7 @@ async def owner_adjust(message: Message, command: CommandObject, db: Database, o
 
 @router.message(Command("broadcast"))
 async def owner_broadcast(message: Message, command: CommandObject, bot: Bot, db: Database, owner_id: int) -> None:
-    if not message.from_user or not is_owner_private(message.from_user.id, message.chat.type, owner_id):
+    if not is_owner_message(message, owner_id):
         return
     text = (command.args or "").strip()
     if not text:
@@ -242,3 +301,219 @@ async def owner_broadcast(message: Message, command: CommandObject, bot: Bot, db
         except TelegramAPIError:
             failed += 1
     await message.answer(f"📣 ارسال تمام شد؛ موفق: {sent} | ناموفق: {failed}")
+
+@router.message(Command("give"))
+async def owner_give(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    parts = (command.args or "").split()
+    target = resolve_owner_target(message, parts)
+    if not target or len(target[2]) < 1:
+        await message.answer("فرمت: /give [user_id] coins [xp] — در گروه روی پیام بازیکن ریپلای کن.")
+        return
+    chat_id, user_id, rest = target
+    try:
+        coins_delta = int(rest[0])
+        xp_delta = int(rest[1]) if len(rest) > 1 else 0
+    except ValueError:
+        await message.answer("مقدار سکه و XP باید عدد باشد.")
+        return
+    if not await db.change_balance(
+        chat_id, user_id, coins_delta=coins_delta, xp_delta=xp_delta,
+        reason="owner_give", actor_id=owner_id,
+    ):
+        await message.answer("بازیکن پیدا نشد یا نتیجه باعث موجودی منفی می‌شود.")
+        return
+    await db.audit(chat_id, "owner_give", actor_id=owner_id, target_id=user_id, details=f"coins={coins_delta},xp={xp_delta}")
+    await message.answer(f"✅ اعمال شد: {coins_delta:+} سکه و {xp_delta:+} XP برای {user_id}.")
+
+@router.message(Command("setpoints"))
+async def owner_setpoints(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    parts = (command.args or "").split()
+    target = resolve_owner_target(message, parts)
+    if not target or len(target[2]) != 1:
+        await message.answer("فرمت: /setpoints [user_id] N")
+        return
+    chat_id, user_id, rest = target
+    try:
+        points = int(rest[0])
+    except ValueError:
+        await message.answer("امتیاز باید عدد باشد.")
+        return
+    if points < 0 or not await db.player(chat_id, user_id):
+        await message.answer("بازیکن پیدا نشد یا امتیاز نامعتبر است (باید ۰ یا بیشتر باشد).")
+        return
+    await db.update_player(chat_id, user_id, {"points": points})
+    await db.audit(chat_id, "owner_setpoints", actor_id=owner_id, target_id=user_id, details=str(points))
+    await message.answer(f"🎯 امتیاز {user_id} روی {points} تنظیم شد.")
+
+@router.message(Command("setskill"))
+async def owner_setskill(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    parts = (command.args or "").split()
+    target = resolve_owner_target(message, parts)
+    if not target or len(target[2]) != 2:
+        await message.answer(f"فرمت: /setskill [user_id] skill 0-10\nمهارت‌ها: {', '.join(SKILLS)}")
+        return
+    chat_id, user_id, rest = target
+    skill = SKILL_ALIASES.get(rest[0].lower(), rest[0].lower())
+    try:
+        level = int(rest[1])
+        changed = await db.set_skill_level(chat_id, user_id, skill, level)
+    except ValueError:
+        await message.answer(f"مهارت یا سطح نامعتبر است. مهارت‌ها: {', '.join(SKILLS)} (سطح ۰ تا ۱۰)")
+        return
+    if not changed:
+        await message.answer("بازیکن پیدا نشد.")
+        return
+    await db.audit(chat_id, "owner_setskill", actor_id=owner_id, target_id=user_id, details=f"{skill}={level}")
+    await message.answer(f"🧠 مهارت {skill} بازیکن {user_id} روی سطح {level} تنظیم شد.")
+
+@router.message(Command("grant"))
+async def owner_grant_tag(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    parts = (command.args or "").split()
+    target = resolve_owner_target(message, parts)
+    if not target or len(target[2]) != 1:
+        await message.answer(f"فرمت: /grant [user_id] tag|all\nتگ‌ها: {', '.join(TAGS)}")
+        return
+    chat_id, user_id, rest = target
+    requested = rest[0].lower().replace("_", " ")
+    tag_ids = list(TAGS) if requested == "all" else [requested]
+    granted = [tag_id for tag_id in tag_ids if await db.grant_tag(chat_id, user_id, tag_id)]
+    if not granted:
+        await message.answer("تگ نامعتبر است یا بازیکن پیدا نشد. /ownerhelp فهرست تگ‌ها را نشان می‌دهد.")
+        return
+    await db.audit(chat_id, "owner_grant_tag", actor_id=owner_id, target_id=user_id, details=",".join(granted))
+    await message.answer(f"🏷️ تگ‌های {', '.join(granted)} به {user_id} داده شد (/tag).")
+
+@router.message(Command("unlock"))
+async def owner_unlock(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    parts = (command.args or "").split()
+    target = resolve_owner_target(message, parts)
+    if not target or len(target[2]) != 1:
+        await message.answer(f"فرمت: /unlock [user_id] achievement|all\nنشان‌ها: {', '.join(ACHIEVEMENTS)}")
+        return
+    chat_id, user_id, rest = target
+    requested = rest[0].lower()
+    keys = list(ACHIEVEMENTS) if requested == "all" else [requested]
+    unlocked = [key for key in keys if await db.unlock_achievement(chat_id, user_id, key)]
+    if not unlocked:
+        await message.answer("نشان نامعتبر است، بازیکن پیدا نشد یا قبلاً باز شده. /ownerhelp فهرست را نشان می‌دهد.")
+        return
+    await db.audit(chat_id, "owner_unlock", actor_id=owner_id, target_id=user_id, details=",".join(unlocked))
+    await message.answer(f"🏅 نشان‌های {', '.join(unlocked)} برای {user_id} باز شد.")
+
+@router.message(Command("giveitem"))
+async def owner_giveitem(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    parts = (command.args or "").split()
+    target = resolve_owner_target(message, parts)
+    if not target or len(target[2]) < 1:
+        await message.answer(f"فرمت: /giveitem [user_id] item [count]\nآیتم‌ها: {', '.join(ITEMS)}")
+        return
+    chat_id, user_id, rest = target
+    item = rest[0].lower()
+    if item not in ITEMS:
+        await message.answer(f"آیتم نامعتبر است. آیتم‌ها: {', '.join(ITEMS)}")
+        return
+    try:
+        count = int(rest[1]) if len(rest) > 1 else 1
+    except ValueError:
+        await message.answer("تعداد باید عدد باشد.")
+        return
+    if not 1 <= count <= 100 or not await db.player(chat_id, user_id):
+        await message.answer("بازیکن پیدا نشد یا تعداد نامعتبر است (۱ تا ۱۰۰).")
+        return
+    await db.add_inventory(chat_id, user_id, item, count)
+    await db.audit(chat_id, "owner_giveitem", actor_id=owner_id, target_id=user_id, details=f"{item}x{count}")
+    await message.answer(f"🎒 {count}× {ITEMS[item]['name']} به {user_id} داده شد (/inventory و /use).")
+
+@router.message(Command("resetcooldown", "resetcd"))
+async def owner_resetcooldown(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    parts = (command.args or "").split()
+    chat_target = resolve_owner_chat(message, parts)
+    if not chat_target:
+        await message.answer("فرمت: /resetcooldown [user_id|all] — در گروه بدون آرگومان یعنی خودت.")
+        return
+    chat_id, rest = chat_target
+    if rest and rest[0].lower() == "all":
+        user_id = None
+    elif rest:
+        try:
+            user_id = int(rest[0])
+        except ValueError:
+            await message.answer("شناسه باید عدد یا all باشد.")
+            return
+    elif message.chat.type in {"group", "supergroup"}:
+        replied = message.reply_to_message
+        user_id = replied.from_user.id if replied and replied.from_user else message.from_user.id
+    else:
+        await message.answer("در خصوصی شناسهٔ بازیکن یا all لازم است.")
+        return
+    changed = await db.clear_cooldowns(chat_id, user_id)
+    await db.audit(chat_id, "owner_resetcooldown", actor_id=owner_id, target_id=user_id, details=str(changed))
+    await message.answer(f"⏳ کول‌داون‌ها و محرومیت {changed} بازیکن صفر شد.")
+
+@router.message(Command("forceevent"))
+async def owner_forceevent(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    parts = (command.args or "").split()
+    chat_target = resolve_owner_chat(message, parts)
+    if not chat_target or len(chat_target[1]) < 1:
+        await message.answer(f"فرمت: /forceevent event_key [minutes]\nرویدادها: {', '.join(GROUP_EVENTS)}")
+        return
+    chat_id, rest = chat_target
+    event_key = rest[0].lower()
+    if event_key not in GROUP_EVENTS:
+        await message.answer(f"رویداد نامعتبر است. رویدادها: {', '.join(GROUP_EVENTS)}")
+        return
+    settings = await db.settings(chat_id)
+    try:
+        minutes = int(rest[1]) if len(rest) > 1 else int(settings["event_duration_minutes"])
+    except ValueError:
+        await message.answer("مدت باید عدد (دقیقه) باشد.")
+        return
+    result = await db.start_event_now(
+        chat_id, event_key, duration_minutes=minutes,
+        reward_coins=int(settings["event_reward_coins"]), reward_xp=int(settings["event_reward_xp"]),
+    )
+    if not result:
+        await message.answer("شروع رویداد ناموفق بود.")
+        return
+    await db.audit(chat_id, "owner_forceevent", actor_id=owner_id, details=f"{event_key}:{minutes}m")
+    definition = GROUP_EVENTS[event_key]
+    holiday_note = f"\n🎁 {result['holiday_players']} بازیکن پاداش تعطیلی گرفتند." if result["holiday_players"] else ""
+    await message.answer(
+        f"🎲 رویداد «{definition['name']}» برای {minutes} دقیقه شروع شد!{holiday_note}\n"
+        "💡 بازیکن‌ها با «استاد حاضر» ازش استفاده می‌کنن."
+    )
+
+@router.message(Command("setsetting"))
+async def owner_setsetting(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    parts = (command.args or "").split()
+    chat_target = resolve_owner_chat(message, parts)
+    if not chat_target or len(chat_target[1]) != 2:
+        await message.answer("فرمت: /setsetting key value — مثلاً /setsetting attendance_probability 0.7")
+        return
+    chat_id, rest = chat_target
+    key, value = rest[0], rest[1]
+    try:
+        await db.set_setting(chat_id, key, value)
+    except ValueError as exc:
+        await message.answer(f"تنظیم نامعتبر: {html.escape(str(exc))}")
+        return
+    await db.audit(chat_id, "owner_setsetting", actor_id=owner_id, details=f"{key}={value}")
+    await message.answer(f"⚙️ {key} = {value} ذخیره شد.")

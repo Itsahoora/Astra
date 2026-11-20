@@ -2,29 +2,33 @@
 
 A Persian classroom-themed, group-only RPG bot. This is an independent implementation built from scratch; it does not use or copy another bot's private source code.
 
-**Version:** 0.2.0 — progression, events, and moderation expansion
+**Version:** 0.3.0 — ranks, tags, points, expanded shop/skills, and owner god-mode
 
-## Features in v0.2.0
+## Features in v0.3.0
 
 - Per-group player accounts, XP, levels, coins, profiles, and leaderboard
-- `استاد حاضر` or `حاضر`: a configurable reward-or-punishment roll (50% by default), with skill bonuses and a five-minute cooldown
-- Seven unlockable achievements with rewards and profile titles
-- Daily rewards with consecutive-day streaks and 7/14/30-day milestones
-- Configurable group events: surprise exam, school holiday, exam day, break time, and inspector
-- Seven bounded, upgradeable skills: economy, intelligence, luck, investment, resilience, escape, and charisma
-- Capped offline income collected with `/collect`
-- Friendly PvP challenges with acceptance, cooldowns, protected admins/owner, and rankings
-- Collectible shop items with timed effects, protection, XP bonuses, profile cosmetics, and transaction history
-- Paginated leaderboards for XP, level, coins, attendance, streaks, achievements, and PvP wins
+- **8 ranks** (`/rank`): from تازه‌وارد to افسانهٔ سمپاد — each rank adds passive coin/XP bonuses to attendance, questions, challenges, and daily rewards
+- **Points** (`/points`): attendance +2, correct question +5, challenge win +10 / loss +2, daily +3 — with a dedicated leaderboard category
+- **Profile tags** (`/tag`): 8 collectible tags bought once in the shop (or granted by the owner) and equipped with inline buttons; shown on profiles and leaderboards
+- `استاد حاضر` or `حاضر`: a configurable reward-or-punishment roll (50% by default), with skill bonuses and a five-minute cooldown (reduced by the focus skill and the alarm-clock item)
+- Fifteen unlockable achievements with rewards and profile titles
+- Daily rewards with consecutive-day streaks, best-streak tracking, and 7/14/30-day milestones
+- Ten configurable group events, all with real effects: surprise exam, school holiday, exam day, break time, inspector, career day, sports day, art festival, science fair, and field trip
+- **Ten bounded, upgradeable skills**: economy, intelligence, luck, investment, resilience, escape, charisma, creativity (free-item chance during events), focus (shorter attendance cooldown + question XP), and networking (challenge XP for both sides)
+- **60 daily questions** with educational explanations shown after answering, plus 20 classroom jokes at `/joke`
+- Capped offline income collected with `/collect` (headphones item boosts it ×1.5)
+- Friendly PvP challenges with acceptance, cooldowns, protected admins, and rankings
+- **23 shop items** with an inline buy keyboard: instant XP food, timed XP/probability/income boosts, lottery tickets, protection passes/shields, VIP title, and tag items
+- Paginated leaderboards for XP, level, coins, attendance, points, streaks, achievements, and PvP wins
+- **Hints everywhere**: contextual next-step suggestions after joining, cooldowns, failed purchases, wrong answers, and more; `/tips` for quick strategy tips
 - Admin-only `/mute` and `/unmute` commands for direct group moderation
-- Private owner-only settings panel at `/panel`
-- Owner-only player balance/XP adjustment, bot statistics, and group announcements
+- **Owner god-mode**: the owner bypasses every game restriction (no cooldowns, no lockouts, challenges anyone, plays even when features are disabled) and can run powerful commands in groups or private chat — see below
 - Two configurable punishment paths: an in-game bot lockout, or an optional temporary Telegram group mute
-- SQLite persistence and an audit log for punishment actions
+- SQLite persistence and an audit log for punishment and owner actions
 
 ## Important permission and consent design
 
-- The owner panel is available **only** to the Telegram user ID in `OWNER_TELEGRAM_ID`, and only in that user's private chat with the bot. Group members cannot open it or use its callback buttons.
+- Owner functionality is available **only** to the Telegram user ID in `OWNER_TELEGRAM_ID`. The settings panel and its callback buttons work in the owner's private chat; owner commands also work when the owner sends them in a group. Other members' attempts are silently ignored (message commands) or rejected (panel buttons).
 - Real group mutes are **off by default**.
 - Players must explicitly send `/accept_mutes` after the owner has enabled real mutes. They can withdraw consent at any time with `/revoke_mutes`. If the owner changes the real-mute duration or re-enables the feature, everyone must opt in again.
 - A real mute can only target an enrolled player who consented, is not a group administrator/creator, and is not the bot owner. The bot checks that it is a Telegram supergroup administrator with `can_restrict_members` before applying the mute.
@@ -102,9 +106,14 @@ For actual Telegram mutes, the group must be a **supergroup**, the bot must have
 | `/daily` | Claim the daily reward |
 | `/question` | Get the daily question |
 | `/skills` | View skill levels and upgrade costs |
-| `/upgrade economy` | Upgrade a skill (`study`/`intelligence`, `luck`, `business`, `resilience`, `escape`, `charisma` also work) |
+| `/upgrade economy` | Upgrade a skill (`study`/`intelligence`, `luck`, `business`, `resilience`, `escape`, `charisma`, `creativity`, `focus`, `networking` — Persian names also work) |
 | `/collect` | Collect capped offline income |
-| `/leaderboard` | View the group leaderboard |
+| `/leaderboard` | View the group leaderboard (XP, level, coins, attendance, points, streaks, achievements, PvP) |
+| `/rank` | View your rank, its perks, and the full rank ladder |
+| `/points` | View your points and how each activity earns them |
+| `/tag` | View and equip your profile tags with buttons |
+| `/joke` | Get a random classroom joke |
+| `/tips` | Quick tips to progress faster |
 | `/challenge` | Reply to an enrolled player's message with `/challenge` to invite them to a friendly challenge |
 | `/achievements` | View unlocked and locked achievements |
 | `/title` | Equip an unlocked profile title |
@@ -123,9 +132,9 @@ The leaderboard has inline category and pagination buttons. Mute commands work i
 
 ## Owner controls
 
-Only the single Telegram account configured by `OWNER_TELEGRAM_ID` can use owner functionality, and all owner actions require the owner's private chat with the bot.
+Only the single Telegram account configured by `OWNER_TELEGRAM_ID` can use owner functionality. The owner has **unrestricted access**: every game restriction is bypassed for the owner account (cooldowns, lockouts, feature toggles, challenge targeting), and owner commands work both in the owner's private chat and in groups.
 
-The private `/panel` is per-group and controls:
+The `/panel` (private chat) is per-group and controls:
 
 - Game, attendance, daily rewards, questions, skills, achievements, streaks, inventory, titles, events, PvP, and leaderboards on/off
 - Attendance success probability and reward multiplier
@@ -135,15 +144,24 @@ The private `/panel` is per-group and controls:
 - In-game lockout on/off and duration (5–30 minutes)
 - Real group mute on/off and duration (1–10 minutes)
 
-Additional private owner commands:
+Owner commands (`/ownerhelp` shows the full reference in-chat):
 
 | Command | Purpose |
 |---|---|
 | `/adminstats` | View registered group, player, economy, PvP, and transaction totals |
 | `/adjust group_id user_id coins_delta xp_delta` | Atomically adjust a player's coins and XP; negative values cannot create a negative balance |
 | `/broadcast message` | Send an announcement to registered groups |
+| `/give [user_id] coins [xp]` | Give (or remove) coins/XP; in groups, reply to the target instead of passing an ID |
+| `/setpoints [user_id] N` | Set a player's points |
+| `/setskill [user_id] skill 0-10` | Set any skill level directly |
+| `/grant [user_id] tag\|all` | Grant profile tags for free |
+| `/unlock [user_id] achievement\|all` | Unlock achievements |
+| `/giveitem [user_id] item [count]` | Add items to a player's inventory |
+| `/resetcooldown [user_id\|all]` | Clear cooldowns and in-game lockouts |
+| `/forceevent event_key [minutes]` | Start any group event immediately |
+| `/setsetting key value` | Change any group setting from a command |
 
-The owner ID check is performed for `/panel`, each owner callback, and every owner command. Keep `.env` private.
+In groups, player-targeting commands accept a reply to the target's message or an explicit user ID. In private chat, prefix the group ID (and user ID where applicable). Every owner action is written to the audit log. The owner ID check is performed for `/panel`, each owner callback, and every owner command. Keep `.env` private.
 
 ## Data and backups
 

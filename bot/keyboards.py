@@ -1,6 +1,6 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from .game import TITLES
+from .game import ITEMS, TAGS, TITLES
 
 
 def question_keyboard(question_id: int, options: tuple[str, ...]) -> InlineKeyboardMarkup:
@@ -18,8 +18,8 @@ def challenge_keyboard(challenge_id: int) -> InlineKeyboardMarkup:
 
 def leaderboard_keyboard(category: str, page: int, *, has_next: bool = True) -> InlineKeyboardMarkup:
     categories = [
-        ("xp", "⭐ XP"), ("level", "🎓 سطح"), ("coins", "🪙 سکه"), ("attendance", "📅 حضور"),
-        ("streak", "🔥 پیاپی"), ("achievements", "🏅 نشان"), ("pvp", "🏆 چالش"),
+        ("xp", "⭐ XP"), ("level", "🎓 سطح"), ("coins", "🪙 سکه"), ("points", "🎯 امتیاز"),
+        ("attendance", "📅 حضور"), ("streak", "🔥 پیاپی"), ("achievements", "🏅 نشان"), ("pvp", "🏆 چالش"),
     ]
     rows = [
         [InlineKeyboardButton(text=label, callback_data=f"lb:{key}:0") for key, label in categories[start:start + 3]]
@@ -34,6 +34,21 @@ def leaderboard_keyboard(category: str, page: int, *, has_next: bool = True) -> 
     rows.append(pager)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
+
+def shop_keyboard() -> InlineKeyboardMarkup:
+    buttons = [
+        InlineKeyboardButton(text=f"{item['name']} — {item['cost']}🪙", callback_data=f"buy:{key}")
+        for key, item in ITEMS.items()
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=[buttons[start:start + 2] for start in range(0, len(buttons), 2)])
+
+def tags_keyboard(tag_ids: list[str]) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(text="🚫 بدون تگ", callback_data="tag:none")]]
+    for tag_id in tag_ids:
+        tag = TAGS.get(tag_id)
+        if tag:
+            rows.append([InlineKeyboardButton(text=str(tag["name"]), callback_data=f"tag:{tag_id.replace(' ', '_')}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def titles_keyboard(title_ids: list[str]) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(text="بدون عنوان", callback_data="title:none")]]
