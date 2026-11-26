@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 from dataclasses import dataclass
 
 
@@ -348,9 +349,11 @@ def get_help_text(category: str | None = None) -> str:
         lines = [f"{cat_name} — راهنما", ""]
         for entry in entries:
             lines.append(f"📌 <b>/{entry.command}</b> — {entry.description}")
-            lines.append(f"   نحوه استفاده: <code>{entry.usage}</code>")
+            lines.append(f"   نحوه استفاده: <code>{html.escape(entry.usage)}</code>")
             if entry.examples:
-                lines.append(f"   مثال: {' | '.join(f'<code>{ex}</code>' for ex in entry.examples)}")
+                lines.append(
+                    f"   مثال: {' | '.join(f'<code>{html.escape(ex)}</code>' for ex in entry.examples)}"
+                )
             if entry.aliases:
                 lines.append(f"   مستعار: {', '.join(f'/{a}' for a in entry.aliases)}")
             lines.append("")
@@ -371,7 +374,7 @@ def get_help_text(category: str | None = None) -> str:
             lines.append(f"  /{entry.command}{aliases} — {entry.description}")
         lines.append("")
 
-    lines.append("💡 <b>نکته:</b> برای جزئیات هر دستور، بنویس: <code>/help <دستور></code>")
+    lines.append("💡 <b>نکته:</b> برای جزئیات هر دستور، بنویس: <code>/help &lt;دستور&gt;</code>")
     lines.append("مثال: <code>/help daily</code> یا <code>/help skills</code>")
     lines.append("")
     lines.append("🎮 <b>شروع سریع:</b>")
@@ -397,11 +400,11 @@ def get_command_help(command: str) -> str | None:
         if entry.command == command or command in entry.aliases:
             lines = [f"📖 <b>راهنما: /{entry.command}</b>", ""]
             lines.append(f"📝 <b>توضیح:</b> {entry.description}")
-            lines.append(f"⌨️ <b>نحوه استفاده:</b> <code>{entry.usage}</code>")
+            lines.append(f"⌨️ <b>نحوه استفاده:</b> <code>{html.escape(entry.usage)}</code>")
             if entry.examples:
                 lines.append("💡 <b>مثال‌ها:</b>")
                 for ex in entry.examples:
-                    lines.append(f"   • <code>{ex}</code>")
+                    lines.append(f"   • <code>{html.escape(ex)}</code>")
             if entry.aliases:
                 lines.append(f"🔄 <b>مستعارها:</b> {', '.join(f'/{a}' for a in entry.aliases)}")
             lines.append(f"📂 <b>دسته:</b> {HELP_CATEGORIES.get(entry.category, entry.category)}")
@@ -485,9 +488,9 @@ def get_contextual_help(context: str) -> str:
         "shop": (
             "🛍️ <b>فروشگاه</b>\n\n"
             "/shop برای دیدن آیتم‌ها\n"
-            "/buy <آیتم> برای خرید\n"
+            "/buy &lt;آیتم&gt; برای خرید\n"
             "/inventory برای دیدن کیف\n"
-            "/use <آیتم> برای استفاده\n\n"
+            "/use &lt;آیتم&gt; برای استفاده\n\n"
             "📦 آیتم‌ها:\n"
             "• 🍫 خوراکی (۱۵) — ۸ XP فوری\n"
             "• ☕ قهوه (۲۵) — ۱۵ XP فوری\n"

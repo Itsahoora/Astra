@@ -364,8 +364,8 @@ async def punish_player(
     db: Database,
     player,
     settings: dict[str, str],
-    owner_id: int,
     *,
+    owner_id: int,
     selected: str | None = None,
 ) -> str:
     chat_id = message.chat.id
@@ -417,7 +417,7 @@ async def help_command(message: Message, command: CommandObject, db: Database) -
             "سلام! من ربات <b>Sampadac</b> هستم. 🎓\n\n"
             "من رو به گروه اضافه کن و برای فعال‌سازی بازی <code>/join</code> رو بزن.\n\n"
             "برای راهنمای کامل: <code>/help</code>\n"
-            "برای راهنمای یه دستور خاص: <code>/help <دستور></code> (مثال: <code>/help daily</code>)",
+            "برای راهنمای یه دستور خاص: <code>/help &lt;دستور&gt;</code> (مثال: <code>/help daily</code>)",
             parse_mode="HTML",
         )
         return
@@ -1367,7 +1367,7 @@ async def attendance_message(message: Message, bot: Bot, db: Database, owner_id:
     elif outcome["status"] == "escaped":
         await message.reply("❌ استاد گفت: امروز نه!\n🏃 با مهارت فرارت از محرومیت داخل بازی جان سالم به در بردی!")
     else:
-        result = await punish_player(message, bot, db, player, settings, owner_id, selected=selected)
+        result = await punish_player(message, bot, db, player, settings, owner_id=owner_id, selected=selected)
         await message.reply(f"❌ استاد گفت: امروز نه!\n{result}")
     await notify_achievements(message, db, settings)
 
@@ -1441,7 +1441,9 @@ async def tag_callback(callback: CallbackQuery, db: Database) -> None:
         return
     tag_id = callback.data.split(":", 1)[1].replace("_", " ")
     if tag_id == "none":
-        await db.update_player(callback.message.chat.id, callback.from_user.id, {"equipped_tag": ""})
+        if not await db.equip_tag(callback.message.chat.id, callback.from_user.id, None):
+            await callback.answer("اول با /start توی گروه ثبت‌نام کن.", show_alert=True)
+            return
         await callback.answer("تگ برداشته شد.")
         await callback.message.edit_text("🏷️ تگ فعال برداشته شد. با /tag دوباره انتخاب کن.")
         return

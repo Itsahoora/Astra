@@ -1,10 +1,24 @@
 from __future__ import annotations
 
+import random
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import aiosqlite
+
+from .game import (
+    ACHIEVEMENTS,
+    GROUP_EVENTS,
+    ITEMS,
+    POINTS,
+    SKILLS,
+    TAGS,
+    attendance_probability,
+    daily_reward,
+    passive_income,
+    tag_id_from_item,
+)
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "game_enabled": "1",
@@ -266,7 +280,6 @@ class Database:
             if not cur.rowcount:
                 await db.rollback()
                 return None
-            from .game import POINTS
 
             winner_update = await db.execute(
                 "UPDATE players SET xp=xp+?,coins=coins+?,challenge_wins=challenge_wins+1,points=points+? "
@@ -492,8 +505,6 @@ class Database:
     async def upgrade_skill(
         self, chat_id: int, user_id: int, skill_key: str, *, cost: int, max_level: int,
     ) -> dict[str, int | str] | None:
-        from .game import SKILLS
-
         if skill_key not in SKILLS or cost < 0 or max_level < 1:
             raise ValueError("Invalid skill upgrade")
         column = f"{skill_key}_skill"
@@ -556,8 +567,6 @@ class Database:
         self, chat_id: int, user_id: int, *, today: str, yesterday: str, base_coins: int, base_xp: int,
         streaks_enabled: bool = True,
     ) -> dict[str, int] | None:
-        from .game import POINTS, daily_reward
-
         db = await self.connect()
         try:
             await db.execute("BEGIN IMMEDIATE")
@@ -625,8 +634,6 @@ class Database:
     async def collect_passive_income(
         self, chat_id: int, user_id: int, *, now: datetime, cap_hours: int,
     ) -> int:
-        from .game import passive_income
-
         db = await self.connect()
         try:
             await db.execute("BEGIN IMMEDIATE")
@@ -707,8 +714,6 @@ class Database:
         cooldown_seconds: int = 300,
         event_active: bool = False,
     ) -> dict[str, Any] | None:
-        from .game import POINTS, attendance_probability
-
         db = await self.connect()
         try:
             await db.execute("BEGIN IMMEDIATE")
@@ -903,8 +908,6 @@ class Database:
             await db.close()
 
     async def unlock_achievement(self, chat_id: int, user_id: int, achievement_id: str) -> bool:
-        from .game import ACHIEVEMENTS
-
         achievement = ACHIEVEMENTS.get(achievement_id)
         if not achievement:
             return False
@@ -996,8 +999,6 @@ class Database:
             await db.close()
 
     async def grant_tag(self, chat_id: int, user_id: int, tag_id: str) -> bool:
-        from .game import TAGS
-
         if tag_id not in TAGS:
             return False
         db = await self.connect()
@@ -1054,8 +1055,6 @@ class Database:
             await db.close()
 
     async def set_skill_level(self, chat_id: int, user_id: int, skill_key: str, level: int) -> bool:
-        from .game import SKILLS
-
         if skill_key not in SKILLS or not 0 <= level <= 10:
             raise ValueError("Invalid skill level")
         column = f"{skill_key}_skill"
@@ -1074,8 +1073,6 @@ class Database:
         self, chat_id: int, event_key: str, *, duration_minutes: int, reward_coins: int, reward_xp: int,
     ) -> dict[str, Any] | None:
         """Owner power: force-start an event immediately, bypassing the frequency gate."""
-        from .game import GROUP_EVENTS
-
         if event_key not in GROUP_EVENTS:
             return None
         now = datetime.now(UTC)
@@ -1267,8 +1264,6 @@ class Database:
                     xp_gain = round(xp_gain * 1.2)
                 if "double_xp" in active:
                     xp_gain *= 2
-                from .game import POINTS
-
                 await db.execute(
                     "UPDATE players SET xp=xp+?,coins=coins+?,questions_correct=questions_correct+1,"
                     "points=points+? WHERE chat_id=? AND user_id=?",
@@ -1362,8 +1357,6 @@ class Database:
             await db.close()
 
     async def purchase_item(self, chat_id: int, user_id: int, item: str) -> bool:
-        from .game import ITEMS, tag_id_from_item
-
         definition = ITEMS.get(item)
         if not definition:
             return False
@@ -1409,10 +1402,6 @@ class Database:
             await db.close()
 
     async def use_item(self, chat_id: int, user_id: int, item: str) -> dict[str, Any] | None:
-        import random
-
-        from .game import ITEMS, tag_id_from_item
-
         if item not in ITEMS:
             return None
         db = await self.connect()

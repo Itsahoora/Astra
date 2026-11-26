@@ -64,11 +64,7 @@ async def owner_panel(message: Message, db: Database, owner_id: int) -> None:
         parse_mode="HTML",
     )
 
-@router.message(Command("ownerhelp", "godhelp"))
-async def owner_help(message: Message, owner_id: int) -> None:
-    if not is_owner_message(message, owner_id):
-        return
-    await message.answer(
+OWNER_HELP_TEXT = (
         "👑 <b>قدرت‌های مالک — دسترسی نامحدود</b>\n\n"
         "در گروه: روی پیام بازیکن ریپلای کن یا شناسه‌اش را بده.\n"
         "در خصوصی: اول شناسهٔ گروه، بعد شناسهٔ بازیکن.\n\n"
@@ -87,9 +83,15 @@ async def owner_help(message: Message, owner_id: int) -> None:
         f"🏷️ تگ‌ها: {', '.join(TAGS)}\n"
         f"🏅 نشان‌ها: {', '.join(ACHIEVEMENTS)}\n"
         f"🎒 آیتم‌ها: {', '.join(ITEMS)}\n\n"
-        "💡 مالک در بازی هم محدود نمی‌شود: بدون کول‌داون، بدون محرومیت، چالش با همه.",
-        parse_mode="HTML",
-    )
+        "💡 مالک در بازی هم محدود نمی‌شود: بدون کول‌داون، بدون محرومیت، چالش با همه."
+)
+
+
+@router.message(Command("ownerhelp", "godhelp"))
+async def owner_help(message: Message, owner_id: int) -> None:
+    if not is_owner_message(message, owner_id):
+        return
+    await message.answer(OWNER_HELP_TEXT, parse_mode="HTML")
 
 
 @router.callback_query(F.data == "owner:groups")

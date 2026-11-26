@@ -85,6 +85,31 @@ def test_lottery_shield_and_tag_item_effects(tmp_path):
 
     asyncio.run(scenario())
 
+def test_non_player_tag_removal_does_not_raise(tmp_path):
+    async def scenario():
+        db = Database(tmp_path / "tag_none.sqlite3")
+        await db.init()
+        await db.register_group(-2006, "Test")
+        await db.join_player(-2006, 1, None, "A")
+        await db.join_player(-2006, 2, None, "B")
+        # Player 1 owns and equips a tag
+        assert await db.grant_tag(-2006, 1, "night owl")
+        assert await db.equip_tag(-2006, 1, "night owl")
+        player = await db.player(-2006, 1)
+        assert player["equipped_tag"] == "night owl"
+        # Player 2 never equipped a tag; clicking tag:none must not raise
+        assert await db.equip_tag(-2006, 2, None)
+        player = await db.player(-2006, 2)
+        assert player["equipped_tag"] is None
+        # Player 1 removes their own tag
+        assert await db.equip_tag(-2006, 1, None)
+        player = await db.player(-2006, 1)
+        assert player["equipped_tag"] is None
+        # Unregistered user clicking tag:none returns False instead of raising
+        assert not await db.equip_tag(-2006, 999, None)
+
+    asyncio.run(scenario())
+
 def test_owned_tag_cannot_be_bought_twice(tmp_path):
     async def scenario():
         db = Database(tmp_path / "tags.sqlite3")

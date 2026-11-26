@@ -4,8 +4,7 @@ import random
 from datetime import datetime
 
 from .database import Database
-from .game import GROUP_EVENTS
-
+from .game import GROUP_EVENTS, eligible_achievements
 
 async def unlock_eligible_achievements(
     db: Database,
@@ -15,8 +14,6 @@ async def unlock_eligible_achievements(
     local_hour: int,
     skill_max_level: int = 10,
 ) -> list[str]:
-    from .game import eligible_achievements
-
     player = await db.player(chat_id, user_id)
     if not player:
         return []

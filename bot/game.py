@@ -104,7 +104,7 @@ TITLES: dict[str, dict[str, str]] = {
     "early_bird": {"name": "صبح‌زنده", "achievement": "early_bird"},
     "question_master": {"name": "استاد سؤال", "achievement": "question_master"},
     "challenge_champ": {"name": "قهرمان چالش", "achievement": "challenge_champ"},
-    "collector": {"name": "کلکشنر کلاس", "achievement": "collector"},
+    "collector": {"name": "کار کشته کلاس", "achievement": "collector"},
     "streak_master": {"name": "مستر زنجیره", "achievement": "streak_master"},
     "skill_master": {"name": "استاد مهارت‌ها", "achievement": "skill_master"},
     "event_hunter": {"name": "شکارچی رویداد", "achievement": "event_hunter"},
@@ -384,6 +384,8 @@ def tag_id_from_item(item_key: str) -> str | None:
 def eligible_achievements(
     player: dict, social_count: int, *, local_hour: int, skill_max_level: int = 10
 ) -> set[str]:
+    if not isinstance(player, dict):
+        player = dict(player)
     xp = int(player.get("xp", 0))
     coins = int(player.get("coins", 0))
     skill_levels = [int(player.get(f"{key}_skill", 0)) for key in SKILLS]
@@ -418,7 +420,7 @@ def challenge_target_allowed(
 ) -> bool:
     return (
         challenger_id != target_id
-        and target_id != owner_id
+            and target_id not in {owner_id, challenger_id}
         and challenger_id != owner_id
         and not target_is_bot
         and target_status not in {"creator", "administrator", "left", "kicked"}
