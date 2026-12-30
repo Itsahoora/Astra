@@ -4,6 +4,7 @@ import html
 import json
 import random
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,7 @@ from ..game import (
     TAGS,
     TITLES,
     attendance_reward,
+    attendance_roll,
     challenge_target_allowed,
     creativity_item_chance,
     focus_cooldown_seconds,
@@ -42,7 +44,7 @@ from ..game import (
     tag_id_from_item,
     xp_to_next_level,
 )
-from ..help import get_command_help, get_help_text, get_quick_tips
+from ..help import get_command_help, get_contextual_help, get_help_text, get_quick_tips
 from ..keyboards import (
     challenge_keyboard,
     leaderboard_keyboard,
@@ -56,6 +58,51 @@ from ..progression import ensure_group_event, unlock_eligible_achievements
 router = Router(name="group_game")
 LOCAL_TZ = ZoneInfo("Asia/Tehran")
 ATTENDANCE_COOLDOWN_SECONDS = 5 * 60
+LEADERBOARD_CATEGORIES = {
+    "xp", "level", "coins", "attendance", "streak", "achievements", "pvp", "points",
+}
+STALE_EDIT_MARKERS = ("message is not modified", "message can't be edited", "query is too old")
+COMMAND_THROTTLE_WINDOW = 2.0
+COMMAND_THROTTLE_MAX_ENTRIES = 4096
+_last_command_at: dict[tuple[int, int, str], float] = {}
+
+
+def is_rate_limited(chat_id: int, user_id: int, key: str, *, window: float = COMMAND_THROTTLE_WINDOW) -> bool:
+    """Best-effort in-process flood protection for chatty read commands."""
+    now = time.monotonic()
+    bucket = (chat_id, user_id, key)
+    previous = _last_command_at.get(bucket)
+    if previous is not None and now - previous < window:
+        return True
+    if len(_last_command_at) >= COMMAND_THROTTLE_MAX_ENTRIES:
+        cutoff = now - max(window, 60.0)
+        for old_key, timestamp in list(_last_command_at.items()):
+            if timestamp < cutoff:
+                del _last_command_at[old_key]
+        if len(_last_command_at) >= COMMAND_THROTTLE_MAX_ENTRIES:
+            _last_command_at.clear()
+    _last_command_at[bucket] = now
+    return False
+
+
+def is_owner_user(message: Message, owner_id: int) -> bool:
+    return bool(message.from_user and message.from_user.id == owner_id)
+
+
+def format_expiry(expires_at: str | None) -> str:
+    until = parse_time(expires_at)
+    return until.astimezone(LOCAL_TZ).strftime("%H:%M") if until else "—"
+
+
+async def safe_edit_text(message: Message, text: str, **kwargs) -> bool:
+    """Ignore stale-keyboard double clicks; surface every other Telegram error."""
+    try:
+        await message.edit_text(text, **kwargs)
+        return True
+    except TelegramBadRequest as exc:
+        if any(marker in str(exc).casefold() for marker in STALE_EDIT_MARKERS):
+            return False
+        raise
 
 
 def today_key() -> str:
@@ -128,10 +175,12 @@ async def notify_event_start(message: Message, db: Database, settings: dict[str,
 
 async def notify_achievements(
     message: Message, db: Database, settings: dict[str, str], *, user_id: int | None = None,
-) -> None:
+    compact: bool = False,
+) -> str | None:
+    """Notify about new achievements; return a short note when compact mode is used."""
     user_id = user_id or (message.from_user.id if message.from_user else None)
     if settings["achievements_enabled"] != "1" or user_id is None:
-        return
+        return None
     unlocked = await unlock_eligible_achievements(
         db,
         message.chat.id,
@@ -139,6 +188,13 @@ async def notify_achievements(
         local_hour=datetime.now(LOCAL_TZ).hour,
         skill_max_level=int(settings["skill_max_level"]),
     )
+    if not unlocked:
+        return None
+    if compact:
+        labels = [
+            f"{ACHIEVEMENTS[key]['icon']} {ACHIEVEMENTS[key]['name']}" for key in sorted(unlocked)
+        ]
+        return f"🏅 نشان تازه: {', '.join(labels)}"
     for achievement_id in unlocked:
         achievement = ACHIEVEMENTS[achievement_id]
         await message.answer(
@@ -147,6 +203,7 @@ async def notify_achievements(
             f"جایزه: +{achievement['xp']} XP و +{achievement['coins']} سکه",
             parse_mode="HTML",
         )
+    return None
 
 
 async def get_active_player(message: Message, db: Database, owner_id: int = 0):
@@ -411,10 +468,19 @@ async def punish_player(
 
 
 @router.message(Command("start", "help"))
-async def help_command(message: Message, command: CommandObject, db: Database) -> None:
+async def help_command(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if message.from_user and message.from_user.id != owner_id and is_rate_limited(
+        message.chat.id, message.from_user.id, "help"
+    ):
+        return
     if message.chat.type == "private":
+        if command.args:
+            specific_help = get_command_help(command.args.strip())
+            if specific_help:
+                await message.answer(specific_help, parse_mode="HTML")
+                return
         await message.answer(
-            "سلام! من ربات <b>Sampadac</b> هستم. 🎓\n\n"
+            "سلام! من ربات <b>Astra</b> هستم. 🎓\n\n"
             "من رو به گروه اضافه کن و برای فعال‌سازی بازی <code>/join</code> رو بزن.\n\n"
             "برای راهنمای کامل: <code>/help</code>\n"
             "برای راهنمای یه دستور خاص: <code>/help &lt;دستور&gt;</code> (مثال: <code>/help daily</code>)",
@@ -461,11 +527,8 @@ async def join_command(message: Message, db: Database) -> None:
         await message.answer(
             f"🎓 {html.escape(display_name(message.from_user))} وارد مدرسه شد! پروفایلت ساخته شد.\n"
             "قوانین بازی: اعلام حضور با احتمال پیش‌فرض ۵۰٪ موفق می‌شود؛ ممکن است پاداش بگیری یا برای مدتی از امکانات بازی محروم شوی."
-            + mute_note + "\n\n🚀 شروع سریع:\n"
-            "۱. «استاد حاضر» بگو (XP و سکه)\n"
-            "۲. /daily جایزهٔ روزانه\n"
-            "۳. /question سؤال روز\n"
-            "۴. /shop فروشگاه | /help راهنمای کامل | /tips نکته‌ها",
+            + mute_note + "\n\n" + get_contextual_help("new_player"),
+            parse_mode="HTML",
         )
     else:
         await message.answer(
@@ -511,6 +574,10 @@ async def revoke_mutes_command(message: Message, db: Database) -> None:
 
 @router.message(Command("profile", "stats"))
 async def profile_command(message: Message, db: Database, owner_id: int) -> None:
+    if message.from_user and message.from_user.id != owner_id and is_rate_limited(
+        message.chat.id, message.from_user.id, "profile"
+    ):
+        return
     player = await get_active_player(message, db, owner_id)
     if not player:
         return
@@ -538,7 +605,7 @@ async def profile_command(message: Message, db: Database, owner_id: int) -> None
     ):
         effect = await db.active_effect(message.chat.id, message.from_user.id, effect_key)
         if effect:
-            effect_lines.append(f"\n{label} تا {effect['expires_at'][11:16]} فعال است.")
+            effect_lines.append(f"\n{label} تا {format_expiry(effect['expires_at'])} (به وقت ایران) فعال است.")
     text = (
         f"🎓 <b>پروندهٔ دانش‌آموزی {html.escape(player['first_name'])}</b>\n\n"
         f"🎖️ رتبه: <b>{rank['icon']} {rank['name']}</b> (/rank)\n"
@@ -571,7 +638,7 @@ async def skills_command(message: Message, db: Database, owner_id: int) -> None:
     if not player:
         return
     settings = await db.settings(message.chat.id)
-    if settings["skills_enabled"] != "1":
+    if settings["skills_enabled"] != "1" and not is_owner_user(message, owner_id):
         await message.answer("🧠 ارتقای مهارت‌ها فعلاً غیرفعال است.")
         return
     lines = [
@@ -586,7 +653,7 @@ async def skills_command(message: Message, db: Database, owner_id: int) -> None:
             f"هزینهٔ بعدی: {skill_cost(key, level, price_multiplier=float(settings['skill_price_multiplier']))} سکه"
             if level < max_level else "سطح نهایی"
         )
-        lines.append(f"{info['icon']} {info['name']} — سطح {level}/{max_level}: {info['description']} ({cost})")
+        lines.append(f"{info['name']} — سطح {level}/{max_level}: {info['description']} ({cost})")
     lines.append(f"\n🪙 موجودی: {player['coins']} سکه — همهٔ مهارت‌ها اثر واقعی دارن!")
     await message.answer("\n".join(lines), parse_mode="HTML")
 
@@ -596,11 +663,11 @@ async def achievements_command(message: Message, db: Database, owner_id: int) ->
     if not await get_active_player(message, db, owner_id):
         return
     settings = await db.settings(message.chat.id)
-    if settings["achievements_enabled"] != "1":
+    if settings["achievements_enabled"] != "1" and not is_owner_user(message, owner_id):
         await message.answer("🏅 نشان‌ها فعلاً غیرفعال هستند.")
         return
     unlocked = set(await db.unlocked_achievements(message.chat.id, message.from_user.id))
-    lines = ["🏅 <b>نشان‌های سمپادک</b>"]
+    lines = ["🏅 <b>نشان‌های Astra</b>"]
     for key, achievement in ACHIEVEMENTS.items():
         mark = "✅" if key in unlocked else "🔒"
         lines.append(f"{mark} {achievement['icon']} <b>{achievement['name']}</b> — {achievement['description']}")
@@ -612,7 +679,7 @@ async def title_command(message: Message, db: Database, owner_id: int) -> None:
     if not await get_active_player(message, db, owner_id):
         return
     settings = await db.settings(message.chat.id)
-    if settings["titles_enabled"] != "1":
+    if settings["titles_enabled"] != "1" and not is_owner_user(message, owner_id):
         await message.answer("🎭 شخصی‌سازی عنوان‌ها فعلاً غیرفعال است.")
         return
     title_ids = await db.player_titles(message.chat.id, message.from_user.id)
@@ -627,12 +694,12 @@ async def title_command(message: Message, db: Database, owner_id: int) -> None:
 
 
 @router.callback_query(F.data.startswith("title:"))
-async def title_callback(callback: CallbackQuery, db: Database) -> None:
+async def title_callback(callback: CallbackQuery, db: Database, owner_id: int) -> None:
     if callback.message.chat.type not in {"group", "supergroup"}:
         await callback.answer("این گزینه فقط در گروه قابل استفاده است.", show_alert=True)
         return
     settings = await db.settings(callback.message.chat.id)
-    if settings["titles_enabled"] != "1":
+    if settings["titles_enabled"] != "1" and callback.from_user.id != owner_id:
         await callback.answer("عنوان‌ها فعلاً غیرفعال هستند.", show_alert=True)
         return
     title_id = callback.data.removeprefix("title:")
@@ -656,7 +723,7 @@ async def upgrade_command(message: Message, command: CommandObject, db: Database
     if not player:
         return
     settings = await db.settings(message.chat.id)
-    if settings["skills_enabled"] != "1":
+    if settings["skills_enabled"] != "1" and not is_owner_user(message, owner_id):
         await message.answer("🧠 ارتقای مهارت‌ها فعلاً غیرفعال است.")
         return
     key = (command.args or "").strip().lower()
@@ -691,7 +758,8 @@ async def daily_command(message: Message, db: Database, owner_id: int) -> None:
     if not player:
         return
     settings = await db.settings(message.chat.id)
-    if settings["daily_enabled"] != "1":
+    is_owner = is_owner_user(message, owner_id)
+    if settings["daily_enabled"] != "1" and not is_owner:
         await message.answer("🎁 جایزهٔ روزانه فعلاً غیرفعال است.")
         return
     today_date = datetime.now(LOCAL_TZ).date()
@@ -703,6 +771,7 @@ async def daily_command(message: Message, db: Database, owner_id: int) -> None:
         base_coins=int(settings["daily_coins"]),
         base_xp=int(settings["daily_xp"]),
         streaks_enabled=settings["streaks_enabled"] == "1",
+        bypass_cooldowns=is_owner,
     )
     if not claim:
         await message.answer("پروفایل بازیکن پیدا نشد.")
@@ -726,11 +795,12 @@ async def question_command(message: Message, db: Database, owner_id: int) -> Non
     if not player:
         return
     settings = await db.settings(message.chat.id)
-    if settings["questions_enabled"] != "1":
+    is_owner = is_owner_user(message, owner_id)
+    if settings["questions_enabled"] != "1" and not is_owner:
         await message.answer("🧩 سؤال روز فعلاً غیرفعال است.")
         return
     today = today_key()
-    if player["last_question"] == today:
+    if player["last_question"] == today and not is_owner:
         await message.answer("🧩 سؤال امروزت رو قبلاً جواب دادی. فردا سؤال تازه داریم!")
         return
     question = pick_question()
@@ -744,6 +814,7 @@ async def question_command(message: Message, db: Database, owner_id: int) -> Non
         message.from_user.id,
         today=today,
         question_json=json.dumps(question, ensure_ascii=False),
+        bypass_cooldowns=is_owner,
     )
     if question_id is None:
         await message.answer("🧩 سؤال امروزت رو قبلاً گرفتی. فردا سؤال تازه داریم!")
@@ -754,7 +825,7 @@ async def question_command(message: Message, db: Database, owner_id: int) -> Non
     elif event and event["event_key"] == "science_fair":
         event_note = "\n🔬 جشنوارهٔ علمی: XP سؤال دوبرابره!"
     await message.answer(
-        f"🧩 <b>سؤال روز</b>\n{question['q']}{event_note}",
+        f"🧩 <b>سؤال روز</b>\n{html.escape(str(question['q']))}{event_note}",
         reply_markup=question_keyboard(question_id, tuple(question["options"])),
         parse_mode="HTML",
     )
@@ -783,14 +854,30 @@ async def question_answer(callback: CallbackQuery, db: Database, owner_id: int) 
     if (settings["game_enabled"] != "1" or settings["questions_enabled"] != "1") and not is_owner:
         await callback.answer("بازی یا سؤال روز در حال حاضر غیرفعال است.", show_alert=True)
         return
-    payload = json.loads(row["question_json"])
+    try:
+        payload = json.loads(row["question_json"])
+        event_multiplier = int(payload.get("event_multiplier", 1))
+        event_bonus_xp = int(payload.get("event_bonus_xp", 0))
+    except (ValueError, TypeError, AttributeError):
+        await callback.answer("ساختار سؤال نامعتبر است.", show_alert=True)
+        return
     lock_until = parse_time(player["lock_until"])
     if lock_until and lock_until > datetime.now(UTC) and not is_owner:
         await callback.answer("تا پایان محرومیت نمی‌تونی از امکانات بازی استفاده کنی.", show_alert=True)
         return
+    if not isinstance(payload, dict):
+        await callback.answer("ساختار سؤال نامعتبر است.", show_alert=True)
+        return
     options = payload.get("options")
     correct_index = payload.get("a")
-    if not isinstance(options, list | tuple) or not isinstance(correct_index, int) or not 0 <= answer < len(options):
+    if (
+        not isinstance(options, list | tuple)
+        or not isinstance(correct_index, int)
+        or not 0 <= answer < len(options)
+        or not 0 <= correct_index < len(options)
+        or not 1 <= event_multiplier <= 2
+        or not 0 <= event_bonus_xp <= 1000
+    ):
         await callback.answer("ساختار سؤال نامعتبر است.", show_alert=True)
         return
     correct = answer == correct_index
@@ -799,7 +886,7 @@ async def question_answer(callback: CallbackQuery, db: Database, owner_id: int) 
     reward_coins = reward.coins if reward else 0
     if correct:
         reward_xp += focus_question_xp(int(player["focus_skill"]))
-        reward_xp *= int(payload.get("event_multiplier", 1))
+        reward_xp *= event_multiplier
         boosted = rank_bonus(reward_xp, reward_coins, level=level_for_xp(int(player["xp"])))
         reward_xp, reward_coins = boosted.xp, boosted.coins
     result_data = await db.resolve_question(
@@ -809,7 +896,7 @@ async def question_answer(callback: CallbackQuery, db: Database, owner_id: int) 
         correct=correct,
         reward_xp=reward_xp,
         reward_coins=reward_coins,
-        event_bonus_xp=int(payload.get("event_bonus_xp", 0)),
+        event_bonus_xp=event_bonus_xp,
     )
     if not result_data:
         await callback.answer("این سؤال قبلاً ثبت شده.", show_alert=True)
@@ -820,13 +907,17 @@ async def question_answer(callback: CallbackQuery, db: Database, owner_id: int) 
             f"و +{POINTS['question']} امتیاز."
         )
     else:
-        result = f"❌ جواب درست نبود. جواب صحیح: {options[correct_index]}"
+        result = f"❌ جواب درست نبود. جواب صحیح: {html.escape(str(options[correct_index]))}"
     explanation = payload.get("explanation")
-    why = f"\n💡 {explanation}" if explanation else ""
+    why = f"\n💡 {html.escape(str(explanation))}" if explanation else ""
     hint = "\n📚 با /upgrade study جواب‌های درست XP بیشتری می‌گیرن." if not correct else ""
-    await callback.message.edit_text(f"{payload['q']}\n\n{result}{why}{hint}")
-    await callback.answer("ثبت شد!")
-    await notify_achievements(callback.message, db, settings, user_id=row["user_id"])
+    await safe_edit_text(
+        callback.message,
+        f"{html.escape(str(payload.get('q', '')))}\n\n{result}{why}{hint}",
+        parse_mode=None,
+    )
+    note = await notify_achievements(callback.message, db, settings, user_id=row["user_id"], compact=True)
+    await callback.answer(("ثبت شد!" + (f" {note}" if note else ""))[:200])
 
 
 @router.message(Command("collect"))
@@ -850,14 +941,28 @@ async def collect_command(message: Message, db: Database, owner_id: int) -> None
 
 
 @router.message(Command("leaderboard", "top"))
-async def leaderboard_command(message: Message, db: Database, owner_id: int) -> None:
-    if message.chat.type in {"group", "supergroup"} and not await get_active_player(message, db, owner_id):
+async def leaderboard_command(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+    if message.chat.type not in {"group", "supergroup"}:
+        await message.answer("🏆 جدول افتخار فقط داخل گروه در دسترس است.")
+        return
+    if message.from_user and message.from_user.id != owner_id and is_rate_limited(
+        message.chat.id, message.from_user.id, "leaderboard"
+    ):
+        return
+    if not await get_active_player(message, db, owner_id):
         return
     await register_current_group(message, db)
     if (await db.settings(message.chat.id))["leaderboard_enabled"] != "1":
         await message.answer("🏆 رتبه‌بندی فعلاً توسط مالک غیرفعال است.")
         return
-    await send_leaderboard(message, db, "xp", 0)
+    category = (command.args or "").strip().lower() or "xp"
+    if category not in LEADERBOARD_CATEGORIES:
+        await message.answer(
+            f"دستهٔ رتبه\u200cبندی نامعتبر است: {html.escape(category)}\n"
+            f"دسته\u200cها: {', '.join(sorted(LEADERBOARD_CATEGORIES))}"
+        )
+        return
+    await send_leaderboard(message, db, category, 0)
 
 
 async def send_leaderboard(
@@ -873,7 +978,7 @@ async def send_leaderboard(
         text = "برای این رتبه‌بندی بازیکنی پیدا نشد. صفحهٔ اول را با /leaderboard ببین."
         markup = leaderboard_keyboard(category, page, has_next=False)
         if edit:
-            await message.edit_text(text, reply_markup=markup)
+            await safe_edit_text(message, text, reply_markup=markup)
         else:
             await message.answer(text, reply_markup=markup)
         return
@@ -897,22 +1002,27 @@ async def send_leaderboard(
         title = TITLES.get(row["equipped_title"], {}).get("name") if settings["titles_enabled"] == "1" else None
         title_text = f" — {html.escape(title)}" if title else ""
         tag = TAGS.get(row["equipped_tag"], {}).get("name")
-        tag_text = f" {tag}" if tag else ""
+        tag_text = f" {html.escape(str(tag))}" if tag else ""
         lines.append(f"{mark} {html.escape(row['first_name'])}{tag_text}{title_text} — {value}")
     markup = leaderboard_keyboard(category, page, has_next=has_next)
     if edit:
-        await message.edit_text("\n".join(lines), reply_markup=markup, parse_mode="HTML")
+        await safe_edit_text(message, "\n".join(lines), reply_markup=markup, parse_mode="HTML")
     else:
         await message.answer("\n".join(lines), reply_markup=markup, parse_mode="HTML")
 
 
 @router.callback_query(F.data.startswith("lb:"))
-async def leaderboard_callback(callback: CallbackQuery, db: Database) -> None:
+async def leaderboard_callback(callback: CallbackQuery, db: Database, owner_id: int) -> None:
     try:
         _, category, raw_page = callback.data.split(":", 2)
         page = int(raw_page)
     except (ValueError, AttributeError):
         await callback.answer("صفحه‌بندی نامعتبر است.", show_alert=True)
+        return
+    if callback.from_user.id != owner_id and is_rate_limited(
+        callback.message.chat.id, callback.from_user.id, "lb", window=1.0
+    ):
+        await callback.answer()
         return
     if category == "noop":
         await callback.answer()
@@ -925,7 +1035,7 @@ async def leaderboard_callback(callback: CallbackQuery, db: Database) -> None:
     if category_feature and settings[category_feature] != "1":
         await callback.answer("این بخش رتبه‌بندی فعلاً غیرفعال است.", show_alert=True)
         return
-    if category not in {"xp", "level", "coins", "attendance", "streak", "achievements", "pvp", "points"}:
+    if category not in LEADERBOARD_CATEGORIES:
         await callback.answer("رتبه‌بندی نامعتبر است.", show_alert=True)
         return
     if not 0 <= page <= 1000:
@@ -941,14 +1051,18 @@ async def leaderboard_callback(callback: CallbackQuery, db: Database) -> None:
 
 @router.message(Command("shop"))
 async def shop_command(message: Message, db: Database, owner_id: int) -> None:
+    if message.from_user and message.from_user.id != owner_id and is_rate_limited(
+        message.chat.id, message.from_user.id, "shop"
+    ):
+        return
     player = await get_active_player(message, db, owner_id)
     if not player:
         return
     settings = await db.settings(message.chat.id)
-    if settings["inventory_enabled"] != "1":
+    if settings["inventory_enabled"] != "1" and not is_owner_user(message, owner_id):
         await message.answer("🛍️ فروشگاه فعلاً غیرفعال است.")
         return
-    lines = ["🛍️ <b>فروشگاه Sampadac</b>", "روی دکمهٔ هر کالا بزن تا بخری، یا <code>/buy نام‌کالا</code> بفرست.", ""]
+    lines = ["🛍️ <b>فروشگاه Astra</b>", "روی دکمهٔ هر کالا بزن تا بخری، یا <code>/buy نام‌کالا</code> بفرست.", ""]
     lines.extend(
         f"{item['name']} — {item['cost']} سکه: {item['description']}"
         for item in ITEMS.values()
@@ -964,7 +1078,7 @@ async def buy_command(message: Message, command: CommandObject, db: Database, ow
     if not player:
         return
     settings = await db.settings(message.chat.id)
-    if settings["inventory_enabled"] != "1":
+    if settings["inventory_enabled"] != "1" and not is_owner_user(message, owner_id):
         await message.answer("🛍️ فروشگاه فعلاً غیرفعال است.")
         return
     item = (command.args or "").strip().lower()
@@ -1015,17 +1129,21 @@ async def buy_callback(callback: CallbackQuery, db: Database, owner_id: int) -> 
         )
         return
     hint = "با /tag انتخابش کن." if tag_id else f"برای استفاده /use {item} رو بزن."
-    await callback.answer(f"✅ {definition['name']} خریداری شد! {hint}", show_alert=True)
-    await notify_achievements(callback.message, db, settings, user_id=callback.from_user.id)
+    note = await notify_achievements(callback.message, db, settings, user_id=callback.from_user.id, compact=True)
+    await callback.answer((f"✅ {definition['name']} خریداری شد! {hint}" + (f" {note}" if note else ""))[:200], show_alert=True)
 
 
 @router.message(Command("inventory", "bag"))
 async def inventory_command(message: Message, db: Database, owner_id: int) -> None:
+    if message.from_user and message.from_user.id != owner_id and is_rate_limited(
+        message.chat.id, message.from_user.id, "inventory"
+    ):
+        return
     player = await get_active_player(message, db, owner_id)
     if not player:
         return
     settings = await db.settings(message.chat.id)
-    if settings["inventory_enabled"] != "1":
+    if settings["inventory_enabled"] != "1" and not is_owner_user(message, owner_id):
         await message.answer("🎒 کیف وسایل فعلاً غیرفعال است.")
         return
     items = await db.inventory(message.chat.id, message.from_user.id)
@@ -1046,7 +1164,7 @@ async def inventory_command(message: Message, db: Database, owner_id: int) -> No
     ):
         effect = await db.active_effect(message.chat.id, message.from_user.id, effect_key)
         if effect:
-            lines.append(f"{label} فعال تا {effect['expires_at'][11:16]}")
+            lines.append(f"{label} فعال تا {format_expiry(effect['expires_at'])} (به وقت ایران)")
     owned_tags = await db.player_tags(message.chat.id, message.from_user.id)
     if owned_tags:
         lines.append("🏷️ تگ‌ها: " + "، ".join(TAGS[t]["name"] for t in owned_tags if t in TAGS) + " (/tag)")
@@ -1060,7 +1178,7 @@ async def use_item_command(message: Message, command: CommandObject, db: Databas
     if not player:
         return
     settings = await db.settings(message.chat.id)
-    if settings["inventory_enabled"] != "1":
+    if settings["inventory_enabled"] != "1" and not is_owner_user(message, owner_id):
         await message.answer("🎒 استفاده از وسایل فعلاً غیرفعال است.")
         return
     item = (command.args or "").strip().lower()
@@ -1132,14 +1250,13 @@ async def challenge_command(message: Message, bot: Bot, db: Database, owner_id: 
     if not target:
         await message.answer("حریفت هنوز عضو بازی نیست. اول باید /join بزنه.")
         return
-    challenge_id = await db.create_challenge(message.chat.id, message.from_user.id, target_user.id)
+    is_owner = message.from_user.id == owner_id
+    challenge_id = await db.create_challenge(
+        message.chat.id, message.from_user.id, target_user.id, bypass_cooldowns=is_owner,
+    )
     if not challenge_id:
-        if message.from_user.id == owner_id:
-            await db.clear_cooldowns(message.chat.id, message.from_user.id)
-            challenge_id = await db.create_challenge(message.chat.id, message.from_user.id, target_user.id)
-        if not challenge_id:
-            await message.answer("⏳ برای جلوگیری از اسپم، هر ۶ ساعت فقط یک چالش می‌تونی شروع کنی؛ حریف تکراری هم تا ۲۴ ساعت در دسترس نیست.")
-            return
+        await message.answer("⏳ برای جلوگیری از اسپم، هر ۶ ساعت فقط یک چالش می‌تونی شروع کنی؛ حریف تکراری هم تا ۲۴ ساعت در دسترس نیست.")
+        return
     await message.answer(
         f"🎯 {html.escape(display_name(message.from_user))}، {html.escape(display_name(target_user))} رو به یک چالش دوستانه دعوت کرد!\n"
         "حریف باید خودش قبول کنه.",
@@ -1166,7 +1283,8 @@ async def challenge_callback(callback: CallbackQuery, bot: Bot, db: Database, ow
         await callback.answer("گزینهٔ نامعتبر.", show_alert=True)
         return
     settings = await db.settings(challenge["chat_id"])
-    if settings["game_enabled"] != "1" or settings["pvp_enabled"] != "1":
+    owner_involved = owner_id in {challenge["challenger_id"], challenge["target_id"]}
+    if (settings["game_enabled"] != "1" or settings["pvp_enabled"] != "1") and not owner_involved:
         await db.finish_challenge(challenge_id, "cancelled")
         await callback.answer("چالش‌ها در حال حاضر غیرفعال هستند.", show_alert=True)
         return
@@ -1174,7 +1292,7 @@ async def challenge_callback(callback: CallbackQuery, bot: Bot, db: Database, ow
         if not await db.finish_challenge(challenge_id, "declined"):
             await callback.answer("این چالش قبلاً پاسخ داده شده.", show_alert=True)
             return
-        await callback.message.edit_text("🙅 چالش رد شد. همه با هم دوستیم!")
+        await safe_edit_text(callback.message, "🙅 چالش رد شد. همه با هم دوستیم!")
         await callback.answer("چالش رد شد.")
         return
     left = await db.player(challenge["chat_id"], challenge["challenger_id"])
@@ -1189,7 +1307,6 @@ async def challenge_callback(callback: CallbackQuery, bot: Bot, db: Database, ow
     except TelegramAPIError:
         await callback.answer("وضعیت مدیران قابل بررسی نیست؛ چالش انجام نشد.", show_alert=True)
         return
-    owner_involved = owner_id in {challenge["challenger_id"], challenge["target_id"]}
     if owner_involved:
         if left_member.status in {"left", "kicked"} or right_member.status in {"left", "kicked"}:
             await db.finish_challenge(challenge_id, "cancelled")
@@ -1240,19 +1357,21 @@ async def challenge_callback(callback: CallbackQuery, bot: Bot, db: Database, ow
     if not result:
         await callback.answer("این چالش قبلاً پاسخ داده شده.", show_alert=True)
         return
-    await callback.message.edit_text(
+    winner_note = await notify_achievements(
+        callback.message, db, settings, user_id=int(winner["user_id"]), compact=True,
+    )
+    loser_note = await notify_achievements(
+        callback.message, db, settings, user_id=int(loser["user_id"]), compact=True,
+    )
+    notes = " ".join(note for note in (winner_note, loser_note) if note)
+    await safe_edit_text(
+        callback.message,
         f"🏁 نتیجهٔ چالش دوستانه!\n🏆 برنده: {html.escape(winner['first_name'])}\n"
         f"+{winner_xp} XP، +{winner_coins} سکه و +{POINTS['challenge_win']} امتیاز برای برنده؛ "
         f"+{loser_xp} XP و +{POINTS['challenge_loss']} امتیاز برای بازیکن دوم.\n"
         "💡 /upgrade networking XP چالش‌ها رو بیشتر می‌کنه."
     )
-    await callback.answer("چالش تمام شد!")
-    await notify_achievements(
-        callback.message, db, settings, user_id=int(winner["user_id"])
-    )
-    await notify_achievements(
-        callback.message, db, settings, user_id=int(loser["user_id"])
-    )
+    await callback.answer(("چالش تمام شد!" + (f" {notes}" if notes else ""))[:200])
 
 
 @router.message(F.chat.type.in_({"group", "supergroup"}), F.text.casefold().in_({"استاد حاضر", "حاضر"}))
@@ -1305,6 +1424,7 @@ async def attendance_message(message: Message, bot: Bot, db: Database, owner_id:
         elif event_key == "field_trip":
             bonus_coins = int(event["reward_coins"])
     reward = attendance_reward(economy_level)
+    roll = 0.0 if is_owner else attendance_roll()
     attendance_multiplier = float(settings["attendance_reward_multiplier"])
     reward_xp = round(reward.xp * reward_multiplier * attendance_multiplier)
     reward_coins = round(reward.coins * reward_multiplier * attendance_multiplier)
@@ -1324,7 +1444,7 @@ async def attendance_message(message: Message, bot: Bot, db: Database, owner_id:
         message.chat.id,
         message.from_user.id,
         now=now,
-        roll=random.random(),
+        roll=roll,
         base_probability=base_probability,
         reward_xp=reward_xp,
         reward_coins=reward_coins,
@@ -1337,6 +1457,7 @@ async def attendance_message(message: Message, bot: Bot, db: Database, owner_id:
             int(player["focus_skill"]), base_seconds=ATTENDANCE_COOLDOWN_SECONDS,
         ),
         event_active=event is not None,
+        bypass_cooldowns=is_owner,
     )
     if not outcome:
         await message.reply("پروفایل بازیکن پیدا نشد.")
@@ -1372,11 +1493,19 @@ async def attendance_message(message: Message, bot: Bot, db: Database, owner_id:
     await notify_achievements(message, db, settings)
 
 @router.message(Command("joke", "jok"))
-async def joke_command(message: Message) -> None:
+async def joke_command(message: Message, owner_id: int) -> None:
+    if message.from_user and message.from_user.id != owner_id and is_rate_limited(
+        message.chat.id, message.from_user.id, "joke"
+    ):
+        return
     await message.answer(f"😂 {pick_joke()}\n\n💡 بازم جوک می‌خوای؟ دوباره /joke بزن!")
 
 @router.message(Command("tips", "hint", "hints"))
-async def tips_command(message: Message) -> None:
+async def tips_command(message: Message, owner_id: int) -> None:
+    if message.from_user and message.from_user.id != owner_id and is_rate_limited(
+        message.chat.id, message.from_user.id, "tips"
+    ):
+        return
     await message.answer(get_quick_tips(), parse_mode="HTML")
 
 @router.message(Command("rank"))
@@ -1445,7 +1574,7 @@ async def tag_callback(callback: CallbackQuery, db: Database) -> None:
             await callback.answer("اول با /start توی گروه ثبت‌نام کن.", show_alert=True)
             return
         await callback.answer("تگ برداشته شد.")
-        await callback.message.edit_text("🏷️ تگ فعال برداشته شد. با /tag دوباره انتخاب کن.")
+        await safe_edit_text(callback.message, "🏷️ تگ فعال برداشته شد. با /tag دوباره انتخاب کن.")
         return
     if tag_id not in TAGS:
         await callback.answer("تگ نامعتبره.", show_alert=True)
@@ -1455,7 +1584,8 @@ async def tag_callback(callback: CallbackQuery, db: Database) -> None:
         return
     tag = TAGS[tag_id]
     await callback.answer(f"تگ {tag['name']} فعال شد!")
-    await callback.message.edit_text(
+    await safe_edit_text(
+        callback.message,
         f"🏷️ تگ فعال تو: <b>{tag['name']}</b>\n"
         "حالا کنار اسمت در /leaderboard دیده می‌شه 😎",
         parse_mode="HTML",

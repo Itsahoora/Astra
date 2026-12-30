@@ -8,6 +8,7 @@ from bot.database import Database
 from bot.game import (
     POINTS,
     RANKS,
+    SKILLS,
     TAGS,
     creativity_item_chance,
     focus_cooldown_seconds,
@@ -19,6 +20,7 @@ from bot.game import (
     tag_id_from_item,
     tag_item_key,
 )
+from bot.handlers.group import skills_command
 from bot.handlers.owner import (
     owner_forceevent,
     owner_give,
@@ -39,6 +41,24 @@ def test_rank_ladder_boundaries_and_perks():
     assert boosted.xp == 120 and boosted.coins == 125
     plain = rank_bonus(100, 100, level=1)
     assert plain.xp == 100 and plain.coins == 100
+
+def test_skills_command_lists_every_skill(tmp_path):
+    async def scenario():
+        db = Database(tmp_path / "skills.sqlite3")
+        await db.init()
+        await db.register_group(-2010, "Test")
+        await db.join_player(-2010, 42, None, "Student")
+        message = SimpleNamespace(
+            chat=SimpleNamespace(id=-2010, type="supergroup", title="Test"),
+            from_user=SimpleNamespace(id=42, is_bot=False, first_name="Student"),
+            answer=AsyncMock(),
+        )
+        await skills_command(message, db, owner_id=1)
+        assert message.answer.await_count >= 1
+        text = message.answer.await_args_list[-1].args[0]
+        assert all(info["name"] in text for info in SKILLS.values())
+
+    asyncio.run(scenario())
 
 def test_new_skill_helpers_are_clamped():
     assert focus_cooldown_seconds(0) == 300
@@ -150,6 +170,58 @@ def test_points_awarded_and_points_leaderboard(tmp_path):
 
     asyncio.run(scenario())
 
+def test_wrong_question_answer_grants_no_points(tmp_path):
+    async def scenario():
+        db = Database(tmp_path / "wrong_answer.sqlite3")
+        await db.init()
+        await db.register_group(-2007, "Test")
+        await db.join_player(-2007, 1, None, "A")
+        question_id = await db.create_daily_question(
+            -2007, 1, today="2026-01-02", question_json='{"q":"q","options":["a","b"],"a":0}',
+        )
+        assert question_id is not None
+        result = await db.resolve_question(
+            question_id, -2007, 1, correct=False, reward_xp=25, reward_coins=8,
+        )
+        assert result == {"xp": 0, "coins": 0, "correct": 0}
+        player = await db.player(-2007, 1)
+        assert player["points"] == 0
+        assert player["questions_correct"] == 0
+
+    asyncio.run(scenario())
+
+def test_owner_bypasses_daily_question_and_challenge_cooldowns(tmp_path):
+    async def scenario():
+        db = Database(tmp_path / "owner_bypass.sqlite3")
+        await db.init()
+        await db.register_group(-2008, "Test")
+        for user_id in (1, 2):
+            await db.join_player(-2008, user_id, None, f"U{user_id}")
+        first_daily = await db.claim_daily(
+            -2008, 1, today="2026-01-02", yesterday="2026-01-01",
+            base_coins=10, base_xp=10, bypass_cooldowns=True,
+        )
+        second_daily = await db.claim_daily(
+            -2008, 1, today="2026-01-02", yesterday="2026-01-01",
+            base_coins=10, base_xp=10, bypass_cooldowns=True,
+        )
+        assert first_daily and second_daily
+        assert not second_daily.get("already_claimed")
+        first_question = await db.create_daily_question(
+            -2008, 1, today="2026-01-02", question_json='{"q":"q","options":["a"],"a":0}',
+            bypass_cooldowns=True,
+        )
+        second_question = await db.create_daily_question(
+            -2008, 1, today="2026-01-02", question_json='{"q":"q","options":["a"],"a":0}',
+            bypass_cooldowns=True,
+        )
+        assert first_question and second_question and first_question != second_question
+        first_challenge = await db.create_challenge(-2008, 1, 2)
+        second_challenge = await db.create_challenge(-2008, 1, 2, bypass_cooldowns=True)
+        assert first_challenge and second_challenge
+
+    asyncio.run(scenario())
+
 def test_owner_skill_and_cooldown_powers(tmp_path):
     async def scenario():
         db = Database(tmp_path / "powers.sqlite3")
@@ -237,6 +309,20 @@ def test_owner_setsetting_valid_and_invalid(tmp_path):
         bad = _group_message(True)
         await owner_setsetting(bad, SimpleNamespace(args="not_a_setting 1"), db, owner_id=1)
         assert "نامعتبر" in bad.answer.await_args.args[0]
+
+    asyncio.run(scenario())
+
+def test_owner_setsetting_resets_mute_consent(tmp_path):
+    async def scenario():
+        db = Database(tmp_path / "mute_consent.sqlite3")
+        await db.init()
+        await db.register_group(-2005, "Test")
+        await db.join_player(-2005, 20, None, "Target")
+        await db.update_player(-2005, 20, {"consent_real_mute": 1})
+        message = _group_message(True)
+        await owner_setsetting(message, SimpleNamespace(args="real_mute_minutes 5"), db, owner_id=1)
+        player = await db.player(-2005, 20)
+        assert player["consent_real_mute"] == 0
 
     asyncio.run(scenario())
 

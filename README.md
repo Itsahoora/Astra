@@ -1,24 +1,24 @@
-# Sampadac — Telegram Group RPG Bot
+# Astra — Telegram Group RPG Bot
 
-A Persian classroom-themed, group-only RPG bot. This is an independent implementation built from scratch; it does not use or copy another bot's private source code.
+A Persian classroom-themed, group-only RPG bot built with Python and aiogram 3. This is an independent implementation written from scratch; it does not use or copy another bot's private source code.
 
 **Version:** 0.3.0 — ranks, tags, points, expanded shop/skills, and owner god-mode
 
-## Features in v0.3.0
+## Features
 
 - Per-group player accounts, XP, levels, coins, profiles, and leaderboard
-- **8 ranks** (`/rank`): from تازه‌وارد to افسانهٔ سمپاد — each rank adds passive coin/XP bonuses to attendance, questions, challenges, and daily rewards
+- **8 ranks** (`/rank`): from تازه‌وارد to افسانهٔ آسترا — each rank adds passive coin/XP bonuses to attendance, questions, challenges, and daily rewards
 - **Points** (`/points`): attendance +2, correct question +5, challenge win +10 / loss +2, daily +3 — with a dedicated leaderboard category
 - **Profile tags** (`/tag`): 8 collectible tags bought once in the shop (or granted by the owner) and equipped with inline buttons; shown on profiles and leaderboards
 - `استاد حاضر` or `حاضر`: a configurable reward-or-punishment roll (50% by default), with skill bonuses and a five-minute cooldown (reduced by the focus skill and the alarm-clock item)
 - Fifteen unlockable achievements with rewards and profile titles
 - Daily rewards with consecutive-day streaks, best-streak tracking, and 7/14/30-day milestones
-- Ten configurable group events, all with real effects: surprise exam, school holiday, exam day, break time, inspector, career day, sports day, art festival, science fair, and field trip
+- Ten configurable group events with real effects: surprise exam, school holiday, exam day, break time, inspector, career day, sports day, art festival, science fair, and field trip. Natural events start on a random chance with randomized gaps (1–2× the configured frequency) so they do not fire predictably on every command.
 - **Ten bounded, upgradeable skills**: economy, intelligence, luck, investment, resilience, escape, charisma, creativity (free-item chance during events), focus (shorter attendance cooldown + question XP), and networking (challenge XP for both sides)
 - **60 daily questions** with educational explanations shown after answering, plus 20 classroom jokes at `/joke`
 - Capped offline income collected with `/collect` (headphones item boosts it ×1.5)
 - Friendly PvP challenges with acceptance, cooldowns, protected admins, and rankings
-- **23 shop items** with an inline buy keyboard: instant XP food, timed XP/probability/income boosts, lottery tickets, protection passes/shields, VIP title, and tag items
+- **24 shop items** with an inline buy keyboard: instant XP food, timed XP/probability/income boosts, lottery tickets, protection passes/shields, VIP title, and tag items
 - Paginated leaderboards for XP, level, coins, attendance, points, streaks, achievements, and PvP wins
 - **Hints everywhere**: contextual next-step suggestions after joining, cooldowns, failed purchases, wrong answers, and more; `/tips` for quick strategy tips
 - Admin-only `/mute` and `/unmute` commands for direct group moderation
@@ -40,15 +40,19 @@ A Persian classroom-themed, group-only RPG bot. This is an independent implement
 
 Telegram documents `restrictChatMember` as a supergroup operation requiring administrator rights and the appropriate restriction permission: <https://core.telegram.org/bots/api#restrictchatmember>.
 
-## 1. Create the bot
+## Quick start
+
+### 1. Create the bot
 
 1. Open Telegram's official `@BotFather` and create a bot with `/newbot`.
 2. Copy the API token. Treat it like a password; do not post it in chat or commit it to Git.
-3. Find your numeric Telegram user ID. This is used to lock the owner panel to your account.
+3. Find your numeric Telegram user ID (for example via `@userinfobot`). This is used to lock the owner panel to your account.
 
-## 2. Install on Windows 11
+### 2. Install
 
-Open PowerShell in this project folder:
+Requires **Python 3.11+**.
+
+Windows (PowerShell):
 
 ```powershell
 py -3.11 -m venv .venv
@@ -59,22 +63,7 @@ Copy-Item .env.example .env
 notepad .env
 ```
 
-Edit `.env`:
-
-```dotenv
-BOT_TOKEN=your_botfather_token
-OWNER_TELEGRAM_ID=your_numeric_telegram_user_id
-DATABASE_PATH=./data/school_rpg.sqlite3
-LOG_LEVEL=INFO
-```
-
-Then start it:
-
-```powershell
-python run.py
-```
-
-## 3. Install on Linux
+Linux / macOS:
 
 ```bash
 python3.11 -m venv .venv
@@ -83,10 +72,28 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 cp .env.example .env
 $EDITOR .env
+```
+
+Edit `.env`:
+
+```dotenv
+BOT_TOKEN=replace_with_botfather_token
+OWNER_TELEGRAM_ID=your_numeric_telegram_user_id
+DATABASE_PATH=./data/astra.sqlite3
+LOG_LEVEL=INFO
+```
+
+Startup rejects unfilled template values and invalid tokens/owner IDs, so the bot will refuse to run until you provide real values. `.env` is ignored by Git; never commit it.
+
+Then start it:
+
+```bash
 python run.py
 ```
 
-## 4. Add it to your group
+The bot uses **long polling** only — no public webhook or inbound HTTP port is required.
+
+### 3. Add it to your group
 
 1. Add the bot to your school-friends group.
 2. Promote it to administrator if you want it to receive ordinary group messages, use `/mute` and `/unmute`, or enforce configured real mutes. Grant **Restrict members** for moderation; do not grant unrelated permissions.
@@ -126,7 +133,6 @@ For actual Telegram mutes, the group must be a **supergroup**, the bot must have
 | `/accept_mutes` | Explicitly opt in to real group mutes when enabled by the owner |
 | `/revoke_mutes` | Withdraw consent to real group mutes |
 | `/help` | Show help |
-| `/panel` | Private owner-only control panel |
 
 The leaderboard has inline category and pagination buttons. Mute commands work in Telegram supergroups; the bot and the invoking administrator both need the **Restrict members** permission.
 
@@ -139,7 +145,7 @@ The `/panel` (private chat) is per-group and controls:
 - Game, attendance, daily rewards, questions, skills, achievements, streaks, inventory, titles, events, PvP, and leaderboards on/off
 - Attendance success probability and reward multiplier
 - Daily coins and XP, and offline-income cap
-- Event frequency, duration, and rewards
+- Event frequency, start chance, duration, and rewards
 - Skill maximum levels and upgrade price multiplier
 - In-game lockout on/off and duration (5–30 minutes)
 - Real group mute on/off and duration (1–10 minutes)
@@ -163,17 +169,31 @@ Owner commands (`/ownerhelp` shows the full reference in-chat):
 
 In groups, player-targeting commands accept a reply to the target's message or an explicit user ID. In private chat, prefix the group ID (and user ID where applicable). Every owner action is written to the audit log. The owner ID check is performed for `/panel`, each owner callback, and every owner command. Keep `.env` private.
 
-## Data and backups
+## Data, backups, and upgrading from the old database name
 
-Player information, group settings, rewards, achievements, event history, and transaction records are stored locally in `data/school_rpg.sqlite3`. Startup applies additive, repeatable SQLite migrations and preserves existing player balances and XP. Back up that file while the bot is stopped. Do not upload the database publicly; it contains Telegram user IDs and group activity data.
+Player information, group settings, rewards, achievements, event history, and transaction records are stored locally in `data/astra.sqlite3`. Startup applies additive, repeatable SQLite migrations and preserves existing player balances and XP. Back up that file while the bot is stopped. Do not upload the database publicly; it contains Telegram user IDs and group activity data.
+
+If you are upgrading from an earlier local checkout that used `data/school_rpg.sqlite3`, your existing data is **not deleted**. Either:
+
+1. Rename `data/school_rpg.sqlite3` to `data/astra.sqlite3` (along with any `-wal`/`-shm` files while the bot is stopped), or
+2. Keep the old filename and set `DATABASE_PATH=./data/school_rpg.sqlite3` in `.env`.
+
+Both options keep all existing players, settings, and balances.
 
 ## Development checks
 
 ```bash
 pip install -r requirements-dev.txt
-python -m compileall -q .
-pytest -q
+python -m compileall -q bot tests run.py
+python -m ruff check .
+python -m pytest -q
 ```
+
+## Collaboration
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch and pull-request workflow. In short: `main` is stable, `dev` is the integration branch, and work happens on short-lived `feature/`, `fix/`, or `chore/` branches targeting `dev`. Before pushing, pull the latest `dev` and resolve conflicts locally; CI runs compile, Ruff, and pytest on pushes and pull requests.
+
+For security issues, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
 ## Current limitations / next milestones
 

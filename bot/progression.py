@@ -6,6 +6,7 @@ from datetime import datetime
 from .database import Database
 from .game import GROUP_EVENTS, eligible_achievements
 
+
 async def unlock_eligible_achievements(
     db: Database,
     chat_id: int,
@@ -50,6 +51,7 @@ async def ensure_group_event(
         reward_coins=int(settings["event_reward_coins"]),
         reward_xp=int(settings["event_reward_xp"]),
         event_key=event_key,
+        chance_percent=int(settings["event_chance_percent"]),
     )
     if not started:
         return None, False, 0

@@ -3,8 +3,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from bot.database import Database
+from bot.database import Database, parse_time
 from bot.handlers.owner import owner_adjust, owner_toggle
+from bot.progression import ensure_group_event
 
 
 def test_attendance_attempt_is_cooldown_safe_and_defenses_are_consumed_once(tmp_path):
@@ -88,6 +89,66 @@ def test_group_events_are_timed_and_holiday_rewards_are_one_time(tmp_path):
         assert duplicate and not duplicate["started"]
         player = await db.player(-1011, 111)
         assert player["coins"] == 10 and player["xp"] == 15
+
+    asyncio.run(scenario())
+
+
+def test_events_use_random_gap_and_chance(tmp_path, monkeypatch):
+    async def scenario():
+        db = Database(tmp_path / "random_events.sqlite3")
+        await db.init()
+        await db.register_group(-1020, "Test")
+        now = datetime(2026, 11, 20, 10, tzinfo=UTC)
+        params = {
+            "frequency_hours": 24, "duration_minutes": 60, "reward_coins": 10, "reward_xp": 15,
+            "event_key": "break_time", "chance_percent": 25,
+        }
+
+        # A missed chance roll snoozes the next attempt instead of re-rolling on every command.
+        monkeypatch.setattr("bot.database.random.random", lambda: 0.9)
+        assert await db.maybe_start_event(-1020, now=now, **params) is None
+
+        monkeypatch.setattr("bot.database.random.random", lambda: 0.1)
+        # Snooze is now 6-18 hours (with random=0.9 -> ~17h), so hour 2 still snoozed, hour 20 passes
+        assert await db.maybe_start_event(-1020, now=now + timedelta(hours=2), **params) is None
+        started = await db.maybe_start_event(-1020, now=now + timedelta(hours=20), **params)
+        assert started and started["started"]
+
+        # The next event cannot fire before the randomized 1x–2x gap has passed.
+        next_at = parse_time(started["next_event_at"])
+        assert timedelta(hours=24) <= next_at - (now + timedelta(hours=20)) <= timedelta(hours=48)
+        assert await db.maybe_start_event(
+            -1020, now=now + timedelta(hours=40), **{**params, "chance_percent": 100}
+        ) is None
+        after = await db.maybe_start_event(
+            -1020, now=now + timedelta(hours=70), **{**params, "chance_percent": 100}
+        )
+        assert after and after["started"]
+
+    asyncio.run(scenario())
+
+
+def test_ensure_group_event_respects_chance_setting(tmp_path, monkeypatch):
+    async def scenario():
+        db = Database(tmp_path / "event_chance.sqlite3")
+        await db.init()
+        await db.register_group(-1021, "Test")
+        await db.set_setting(-1021, "event_chance_percent", "25")
+        settings = await db.settings(-1021)
+        assert settings["event_chance_percent"] == "25"
+        now = datetime(2026, 11, 21, 10, tzinfo=UTC)
+        monkeypatch.setattr("bot.database.random.random", lambda: 0.9)
+
+        event, started, _ = await ensure_group_event(
+            db, -1021, {**settings, "event_chance_percent": "0"}, now=now
+        )
+        assert event is None and not started
+
+        await db.set_setting(-1021, "event_chance_percent", "100")
+        event, started, _ = await ensure_group_event(
+            db, -1021, await db.settings(-1021), now=now + timedelta(hours=4)
+        )
+        assert event is not None and started
 
     asyncio.run(scenario())
 

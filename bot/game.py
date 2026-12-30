@@ -94,7 +94,7 @@ ACHIEVEMENTS: dict[str, dict[str, object]] = {
 
 TITLES: dict[str, dict[str, str]] = {
     "first_student": {"name": "شاگرد اول", "achievement": "first_attendance"},
-    "nerd": {"name": "نابغه سمپادی", "achievement": "nerd"},
+    "nerd": {"name": "نابغه آسترا", "achievement": "nerd"},
     "millionaire": {"name": "سلطان زنگ تفریح", "achievement": "millionaire"},
     "night_owl": {"name": "شب‌زنده‌دار", "achievement": "night_owl"},
     "social_butterfly": {"name": "رفیق همه", "achievement": "social_butterfly"},
@@ -119,7 +119,7 @@ RANKS: tuple[dict[str, object], ...] = (
     {"min_level": 12, "name": "مبصر", "icon": "🏅", "coin_bonus": 0.12, "xp_bonus": 0.08},
     {"min_level": 16, "name": "استادیار", "icon": "👨‍🏫", "coin_bonus": 0.16, "xp_bonus": 0.12},
     {"min_level": 20, "name": "ستارهٔ مدرسه", "icon": "🌟", "coin_bonus": 0.20, "xp_bonus": 0.15},
-    {"min_level": 25, "name": "افسانهٔ سمپاد", "icon": "👑", "coin_bonus": 0.25, "xp_bonus": 0.20},
+    {"min_level": 25, "name": "افسانهٔ آسترا", "icon": "👑", "coin_bonus": 0.25, "xp_bonus": 0.20},
 )
 
 TAGS: dict[str, dict[str, object]] = {
@@ -177,7 +177,7 @@ GROUP_EVENTS: dict[str, dict[str, str]] = {
     "sports_day": {"name": "⚽ روز ورزشی", "description": "همه حضور موفق XP و سکه اضافه می‌گیرند."},
     "art_festival": {"name": "🎨 جشنواره هنر", "description": "خلاقیت در رویدادها مهم است."},
     "science_fair": {"name": "🔬 نمایشگاه علم", "description": "سؤال روز XP و سکه دوبرابر."},
-    "field_trip": {"name": "🚌 سفر مدرسه", "description": "همه آنلاین‌ها جایزه می‌گیرند."},
+    "field_trip": {"name": "🚌 سفر مدرسه", "description": "هر حضور موفق سکهٔ اضافه دارد."},
 }
 
 JOKES: tuple[str, ...] = (
@@ -393,7 +393,7 @@ def eligible_achievements(
         "first_attendance": int(player.get("attendance_attempts", 0)) >= 1,
         "nerd": level_for_xp(xp) >= 10,
         "millionaire": coins >= 1000,
-        "night_owl": int(player.get("night_attendance", 0)) >= 1 or 0 <= local_hour < 5,
+        "night_owl": int(player.get("night_attendance", 0)) >= 1,
         "social_butterfly": social_count >= 5,
         "survivor": int(player.get("survived_attempts", 0)) >= 20,
         "professor": any(level >= skill_max_level for level in skill_levels),
@@ -420,8 +420,8 @@ def challenge_target_allowed(
 ) -> bool:
     return (
         challenger_id != target_id
-            and target_id not in {owner_id, challenger_id}
         and challenger_id != owner_id
+        and target_id != owner_id
         and not target_is_bot
         and target_status not in {"creator", "administrator", "left", "kicked"}
         and challenger_status not in {"creator", "administrator", "left", "kicked"}

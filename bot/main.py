@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher
@@ -10,6 +9,7 @@ from aiogram.types import (
     BotCommand,
     BotCommandScopeAllGroupChats,
     BotCommandScopeAllPrivateChats,
+    ErrorEvent,
 )
 
 from .config import load_settings
@@ -20,12 +20,53 @@ from .handlers.owner import router as owner_router
 logger = logging.getLogger(__name__)
 
 
+def sanitize_log_text(text: str, secret: str) -> str:
+    """Strip bot token before logging or displaying an error string."""
+    return text.replace(secret, "[REDACTED]")[:300] if secret else text[:300]
+
+
+class SecretRedactingFilter(logging.Filter):
+    """Defense in depth: never write the bot token into log output."""
+
+    def __init__(self, secret: str) -> None:
+        super().__init__()
+        self._secret = secret
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not self._secret:
+            return True
+        record.msg = sanitize_log_text(str(record.msg), self._secret)
+        if isinstance(record.args, dict):
+            record.args = {
+                key: sanitize_log_text(str(value), self._secret) for key, value in record.args.items()
+            }
+        elif record.args:
+            record.args = tuple(sanitize_log_text(str(value), self._secret) for value in record.args)
+        return True
+
+
+def make_error_handler(secret: str):
+    """Log unexpected handler failures without leaking credentials or stack-frame values."""
+
+    async def on_error(event: ErrorEvent) -> None:
+        error = event.exception
+        details = sanitize_log_text(f"{type(error).__name__}: {error}", secret)
+        logger.error("Unhandled error while processing %s: %s", type(event.event).__name__, details)
+
+    return on_error
+
+
 async def main() -> None:
     settings = load_settings()
     logging.basicConfig(
         level=getattr(logging, settings.log_level, logging.INFO),
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     )
+    root_logger = logging.getLogger()
+    redactor = SecretRedactingFilter(settings.bot_token)
+    for handler in root_logger.handlers:
+        handler.addFilter(redactor)
+
     db = Database(settings.database_path)
     await db.init()
 
@@ -34,11 +75,12 @@ async def main() -> None:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher()
+    dp.errors.register(make_error_handler(settings.bot_token))
     dp.include_router(owner_router)
     dp.include_router(group_router)
 
     group_commands = [
-        BotCommand(command="join", description="Join Sampadac"),
+        BotCommand(command="join", description="Join Astra"),
         BotCommand(command="profile", description="Your profile and stats"),
         BotCommand(command="daily", description="Claim today's reward"),
         BotCommand(command="question", description="Answer the daily question"),
@@ -73,7 +115,9 @@ async def main() -> None:
                 BotCommand(command="panel", description="Open owner settings"),
                 BotCommand(command="ownerhelp", description="Owner powers reference"),
                 BotCommand(command="adminstats", description="Bot-wide statistics (owner)"),
+                BotCommand(command="adjust", description="Atomically adjust coins/XP (owner)"),
                 BotCommand(command="give", description="Give coins/XP to a player (owner)"),
+                BotCommand(command="setpoints", description="Set a player's points (owner)"),
                 BotCommand(command="setskill", description="Set a player's skill level (owner)"),
                 BotCommand(command="grant", description="Grant a profile tag (owner)"),
                 BotCommand(command="unlock", description="Unlock an achievement (owner)"),
@@ -86,11 +130,7 @@ async def main() -> None:
             scope=BotCommandScopeAllPrivateChats(),
         )
 
-        logger.info("Sampadac is starting")
+        logger.info("Astra is starting")
         await dp.start_polling(bot, db=db, owner_id=settings.owner_id, allowed_updates=dp.resolve_used_update_types())
     finally:
         await bot.session.close()
-
-
-if __name__ == "__main__":
-    asyncio.run(main())

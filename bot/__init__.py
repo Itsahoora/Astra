@@ -1,1 +1,1 @@
-"""Sampadac Telegram bot."""
+"""Astra Telegram bot."""

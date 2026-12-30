@@ -360,8 +360,8 @@ def get_help_text(category: str | None = None) -> str:
         return "\n".join(lines).strip()
 
     # All categories
-    lines = ["🎓 <b>راهنماي کامل Sampadac</b>", ""]
-    lines.append("سلام! من ربات سمپادک هستم. اینجا همه دستورات رو برات دسته‌بندی کردم:")
+    lines = ["🎓 <b>راهنماي کامل Astra</b>", ""]
+    lines.append("سلام! من ربات Astra هستم. اینجا همه دستورات رو برات دسته‌بندی کردم:")
     lines.append("")
 
     for cat_key, cat_name in HELP_CATEGORIES.items():
@@ -416,7 +416,7 @@ def get_contextual_help(context: str) -> str:
     """Get contextual help based on what the user is doing."""
     contextual = {
         "new_player": (
-            "🎓 <b>خوش اومدی به سمپادک!</b>\n\n"
+            "🎓 <b>خوش اومدی به Astra!</b>\n\n"
             "برای شروع:\n"
             "1️⃣ /join — عضو بازی شو\n"
             "2️⃣ بنویس «استاد حاضر» یا «حاضر» — اعلام حضور کن\n"

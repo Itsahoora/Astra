@@ -4,6 +4,7 @@ import random
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import aiosqlite
 
@@ -42,7 +43,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "passive_cap_hours": "12",
     "attendance_probability": "0.5",
     "attendance_reward_multiplier": "1",
-    "event_frequency_hours": "24",
+    "event_frequency_hours": "48",
+    "event_chance_percent": "8",
     "event_duration_minutes": "60",
     "event_reward_coins": "10",
     "event_reward_xp": "15",
@@ -99,7 +101,8 @@ class Database:
                 CREATE TABLE IF NOT EXISTS groups (
                     chat_id INTEGER PRIMARY KEY,
                     title TEXT NOT NULL,
-                    added_at TEXT NOT NULL
+                    added_at TEXT NOT NULL,
+                    next_event_at TEXT
                 );
                 CREATE TABLE IF NOT EXISTS settings (
                     chat_id INTEGER NOT NULL,
@@ -245,6 +248,10 @@ class Database:
             for name, definition in migrations.items():
                 if name not in existing_columns:
                     await db.execute(f"ALTER TABLE players ADD COLUMN {name} {definition}")
+            cur = await db.execute("PRAGMA table_info(groups)")
+            group_columns = {row["name"] for row in await cur.fetchall()}
+            if "next_event_at" not in group_columns:
+                await db.execute("ALTER TABLE groups ADD COLUMN next_event_at TEXT")
             await db.execute("PRAGMA user_version = 2")
             await db.commit()
         finally:
@@ -309,16 +316,24 @@ class Database:
     async def register_group(self, chat_id: int, title: str) -> None:
         db = await self.connect()
         try:
+            cur = await db.execute("SELECT title FROM groups WHERE chat_id=?", (chat_id,))
+            existing = await cur.fetchone()
+            cur = await db.execute("SELECT key FROM settings WHERE chat_id=?", (chat_id,))
+            stored_keys = {str(row["key"]) for row in await cur.fetchall()}
+            if existing and existing["title"] == title and set(DEFAULT_SETTINGS) <= stored_keys:
+                await db.commit()
+                return
             await db.execute(
                 "INSERT INTO groups(chat_id,title,added_at) VALUES(?,?,?) "
                 "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title",
                 (chat_id, title, utc_now()),
             )
             for key, value in DEFAULT_SETTINGS.items():
-                await db.execute(
-                    "INSERT OR IGNORE INTO settings(chat_id,key,value) VALUES(?,?,?)",
-                    (chat_id, key, value),
-                )
+                if key not in stored_keys:
+                    await db.execute(
+                        "INSERT OR IGNORE INTO settings(chat_id,key,value) VALUES(?,?,?)",
+                        (chat_id, key, value),
+                    )
             await db.commit()
         finally:
             await db.close()
@@ -358,6 +373,7 @@ class Database:
             "daily_xp": (0, 1000),
             "passive_cap_hours": (1, 48),
             "event_frequency_hours": (1, 168),
+            "event_chance_percent": (0, 100),
             "event_duration_minutes": (5, 1440),
             "event_reward_coins": (0, 1000),
             "event_reward_xp": (0, 1000),
@@ -565,7 +581,7 @@ class Database:
 
     async def claim_daily(
         self, chat_id: int, user_id: int, *, today: str, yesterday: str, base_coins: int, base_xp: int,
-        streaks_enabled: bool = True,
+        streaks_enabled: bool = True, bypass_cooldowns: bool = False,
     ) -> dict[str, int] | None:
         db = await self.connect()
         try:
@@ -578,10 +594,13 @@ class Database:
             if not player:
                 await db.rollback()
                 return None
-            if player["last_daily"] == today:
+            if player["last_daily"] == today and not bypass_cooldowns:
                 await db.rollback()
                 return {"already_claimed": 1}
-            streak = int(player["daily_streak"]) + 1 if player["last_daily"] == yesterday else 1
+            if player["last_daily"] == today and bypass_cooldowns:
+                streak = max(1, int(player["daily_streak"]))
+            else:
+                streak = int(player["daily_streak"]) + 1 if player["last_daily"] == yesterday else 1
             if not streaks_enabled:
                 streak = 1
             reward = daily_reward(base_coins, base_xp, streak) if streaks_enabled else daily_reward(base_coins, base_xp, 1)
@@ -605,6 +624,7 @@ class Database:
 
     async def create_daily_question(
         self, chat_id: int, user_id: int, *, today: str, question_json: str,
+        bypass_cooldowns: bool = False,
     ) -> int | None:
         db = await self.connect()
         try:
@@ -614,7 +634,7 @@ class Database:
                 (chat_id, user_id),
             )
             player = await cur.fetchone()
-            if not player or player["last_question"] == today:
+            if not player or (player["last_question"] == today and not bypass_cooldowns):
                 await db.rollback()
                 return None
             await db.execute(
@@ -683,7 +703,8 @@ class Database:
             totals = await cur.fetchone()
             cur = await db.execute("SELECT COUNT(*) FROM challenges WHERE status='accepted'")
             challenge_count = int((await cur.fetchone())[0])
-            cur = await db.execute("SELECT COUNT(*) FROM transactions WHERE created_at>=?", (utc_now()[:10],))
+            local_today = datetime.now(ZoneInfo("Asia/Tehran")).date().isoformat()
+            cur = await db.execute("SELECT COUNT(*) FROM transactions WHERE created_at>=?", (local_today,))
             today_transactions = int((await cur.fetchone())[0])
             return {
                 "groups": group_count,
@@ -713,6 +734,7 @@ class Database:
         local_hour: int,
         cooldown_seconds: int = 300,
         event_active: bool = False,
+        bypass_cooldowns: bool = False,
     ) -> dict[str, Any] | None:
         db = await self.connect()
         try:
@@ -738,7 +760,7 @@ class Database:
             if "alarm" in effects:
                 cooldown_seconds = max(60, cooldown_seconds // 2)
             last = parse_time(player["last_attendance"])
-            if last:
+            if last and not bypass_cooldowns:
                 elapsed = (now_utc - last).total_seconds()
                 if elapsed < cooldown_seconds:
                     await db.rollback()
@@ -822,6 +844,7 @@ class Database:
         reward_coins: int,
         reward_xp: int,
         event_key: str,
+        chance_percent: int = 100,
     ) -> dict[str, Any] | None:
         db = await self.connect()
         try:
@@ -836,20 +859,32 @@ class Database:
             if active:
                 await db.commit()
                 return {"event": active, "started": False, "holiday_players": 0}
-            cur = await db.execute(
-                "SELECT started_at FROM group_events WHERE chat_id=? ORDER BY started_at DESC LIMIT 1",
-                (chat_id,),
-            )
-            latest = await cur.fetchone()
-            previous = parse_time(latest["started_at"]) if latest else None
-            if previous and (now_utc - previous).total_seconds() < max(1, frequency_hours) * 3600:
+            cur = await db.execute("SELECT next_event_at FROM groups WHERE chat_id=?", (chat_id,))
+            group = await cur.fetchone()
+            next_at = parse_time(group["next_event_at"]) if group else None
+            if next_at and now_utc < next_at:
+                await db.commit()
+                return None
+            if chance_percent <= 0:
+                await db.commit()
+                return None
+            if chance_percent < 100 and random.random() * 100 >= chance_percent:
+                snoozed_at = (now_utc + event_retry_delay()).isoformat(timespec="seconds")
+                await db.execute(
+                    "UPDATE groups SET next_event_at=? WHERE chat_id=?", (snoozed_at, chat_id)
+                )
                 await db.commit()
                 return None
             ends_at = now_utc + timedelta(minutes=max(1, duration_minutes))
+            next_at = now_utc + next_event_delay(frequency_hours)
             await db.execute(
                 "INSERT INTO group_events(chat_id,event_key,started_at,ends_at,reward_coins,reward_xp) "
                 "VALUES(?,?,?,?,?,?)",
                 (chat_id, event_key, now_string, ends_at.isoformat(timespec="seconds"), reward_coins, reward_xp),
+            )
+            await db.execute(
+                "UPDATE groups SET next_event_at=? WHERE chat_id=?",
+                (next_at.isoformat(timespec="seconds"), chat_id),
             )
             holiday_players = 0
             if event_key == "school_holiday":
@@ -867,7 +902,10 @@ class Database:
             cur = await db.execute("SELECT * FROM group_events WHERE id=last_insert_rowid()")
             event = await cur.fetchone()
             await db.commit()
-            return {"event": event, "started": True, "holiday_players": holiday_players}
+            return {
+                "event": event, "started": True, "holiday_players": holiday_players,
+                "next_event_at": next_at.isoformat(timespec="seconds"),
+            }
         finally:
             await db.close()
 
@@ -1071,6 +1109,7 @@ class Database:
 
     async def start_event_now(
         self, chat_id: int, event_key: str, *, duration_minutes: int, reward_coins: int, reward_xp: int,
+        frequency_hours: int = 24,
     ) -> dict[str, Any] | None:
         """Owner power: force-start an event immediately, bypassing the frequency gate."""
         if event_key not in GROUP_EVENTS:
@@ -1080,6 +1119,7 @@ class Database:
         try:
             await db.execute("BEGIN IMMEDIATE")
             ends_at = now + timedelta(minutes=max(1, duration_minutes))
+            next_at = now + next_event_delay(frequency_hours)
             await db.execute(
                 "INSERT INTO group_events(chat_id,event_key,started_at,ends_at,reward_coins,reward_xp) "
                 "VALUES(?,?,?,?,?,?)",
@@ -1087,6 +1127,10 @@ class Database:
                     chat_id, event_key, now.isoformat(timespec="seconds"),
                     ends_at.isoformat(timespec="seconds"), reward_coins, reward_xp,
                 ),
+            )
+            await db.execute(
+                "UPDATE groups SET next_event_at=? WHERE chat_id=?",
+                (next_at.isoformat(timespec="seconds"), chat_id),
             )
             holiday_players = 0
             if event_key == "school_holiday":
@@ -1104,7 +1148,10 @@ class Database:
             cur = await db.execute("SELECT * FROM group_events WHERE id=last_insert_rowid()")
             event = await cur.fetchone()
             await db.commit()
-            return {"event": event, "started": True, "holiday_players": holiday_players}
+            return {
+                "event": event, "started": True, "holiday_players": holiday_players,
+                "next_event_at": next_at.isoformat(timespec="seconds"),
+            }
         finally:
             await db.close()
 
@@ -1278,7 +1325,9 @@ class Database:
         finally:
             await db.close()
 
-    async def create_challenge(self, chat_id: int, challenger_id: int, target_id: int) -> int:
+    async def create_challenge(
+        self, chat_id: int, challenger_id: int, target_id: int, *, bypass_cooldowns: bool = False,
+    ) -> int:
         db = await self.connect()
         try:
             await db.execute("BEGIN IMMEDIATE")
@@ -1292,17 +1341,22 @@ class Database:
                 await db.rollback()
                 return 0
             last_challenge = parse_time(player["last_challenge_at"])
-            if last_challenge and (now - last_challenge).total_seconds() < 6 * 3600:
+            if (
+                last_challenge
+                and (now - last_challenge).total_seconds() < 6 * 3600
+                and not bypass_cooldowns
+            ):
                 await db.rollback()
                 return 0
-            cur = await db.execute(
-                "SELECT 1 FROM challenges WHERE chat_id=? AND challenger_id=? AND target_id=? "
-                "AND created_at>=? LIMIT 1",
-                (chat_id, challenger_id, target_id, (now - timedelta(hours=24)).isoformat(timespec="seconds")),
-            )
-            if await cur.fetchone():
-                await db.rollback()
-                return 0
+            if not bypass_cooldowns:
+                cur = await db.execute(
+                    "SELECT 1 FROM challenges WHERE chat_id=? AND challenger_id=? AND target_id=? "
+                    "AND created_at>=? LIMIT 1",
+                    (chat_id, challenger_id, target_id, (now - timedelta(hours=24)).isoformat(timespec="seconds")),
+                )
+                if await cur.fetchone():
+                    await db.rollback()
+                    return 0
             cur = await db.execute(
                 "INSERT INTO challenges(chat_id,challenger_id,target_id,created_at) VALUES(?,?,?,?)",
                 (chat_id, challenger_id, target_id, now.isoformat(timespec="seconds")),
@@ -1333,7 +1387,7 @@ class Database:
             await db.close()
 
     async def finish_challenge(self, challenge_id: int, status: str) -> bool:
-        if status not in {"declined", "cancelled", "accepted"}:
+        if status not in {"declined", "cancelled"}:
             raise ValueError("Invalid challenge status")
         db = await self.connect()
         try:
@@ -1557,3 +1611,13 @@ def parse_time(value: str | None) -> datetime | None:
         return parsed
     except ValueError:
         return None
+
+
+def next_event_delay(frequency_hours: int, *, rng: random.Random | None = None) -> timedelta:
+    """Random gap before the next natural event: 1x–2x the configured frequency."""
+    return timedelta(hours=max(1, frequency_hours) * (1 + (rng or random).random()))
+
+
+def event_retry_delay(*, rng: random.Random | None = None) -> timedelta:
+    """Snooze after a missed chance roll so commands don't re-roll constantly."""
+    return timedelta(hours=6 + (rng or random).random() * 12)

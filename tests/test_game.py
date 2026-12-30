@@ -89,7 +89,10 @@ def test_achievement_unlock_conditions_use_player_stats():
     player["survived_attempts"] = 20
     player["charisma_skill"] = 10
     unlocked = eligible_achievements(player, 5, local_hour=2)
-    assert {"nerd", "millionaire", "night_owl", "social_butterfly", "survivor", "professor"} <= unlocked
+    assert {"nerd", "millionaire", "social_butterfly", "survivor", "professor"} <= unlocked
+    assert "night_owl" not in unlocked  # The hour alone must not unlock it.
+    player["night_attendance"] = 1
+    assert "night_owl" in eligible_achievements(player, 5, local_hour=12)
 
 
 def test_pvp_never_targets_admins_or_the_bot_owner():

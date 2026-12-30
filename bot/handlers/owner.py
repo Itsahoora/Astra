@@ -49,15 +49,46 @@ def resolve_owner_chat(message: Message, parts: list[str]) -> tuple[int, list[st
     except ValueError:
         return None
 
+
+async def ensure_owner_group(message: Message, db: Database, chat_id: int) -> bool:
+    """Register the current group, or reject unknown group IDs typed in private."""
+    if message.chat.type in {"group", "supergroup"} and chat_id == message.chat.id:
+        await db.register_group(chat_id, getattr(message.chat, "title", None) or "Telegram group")
+        return True
+    known = {int(row["chat_id"]) for row in await db.groups()}
+    if chat_id not in known:
+        await message.answer("این گروه در فهرست ربات نیست؛ اول ربات را به گروه اضافه کن.")
+        return False
+    return True
+
+
+async def real_mute_permissions_ok(bot: Bot, chat_id: int) -> tuple[bool, str]:
+    """Shared guard used by both the panel and /setsetting before enabling real mutes."""
+    try:
+        chat = await bot.get_chat(chat_id)
+        if chat.type != "supergroup":
+            return False, "سکوت واقعی فقط در سوپرگروه قابل استفاده است."
+        me = await bot.get_me()
+        member = await bot.get_chat_member(chat_id, me.id)
+        if member.status != "administrator" or not getattr(member, "can_restrict_members", False):
+            return False, "اول به ربات دسترسی محدود کردن اعضا بده و دوباره امتحان کن."
+    except TelegramAPIError:
+        return False, "وضعیت دسترسی ربات قابل بررسی نیست؛ تنظیم روشن نشد."
+    return True, ""
+
+
 @router.message(Command("panel"))
 async def owner_panel(message: Message, db: Database, owner_id: int) -> None:
     if not is_owner_message(message, owner_id):
         # Do not expose whether an owner account is configured.
         return
+    if message.chat.type != "private":
+        await message.answer("پنل تنظیمات فقط در چت خصوصی ربات قابل استفاده است.")
+        return
     groups = await db.groups()
     await message.answer(
-        "🛠️ <b>پنل تنظیمات Sampadac</b>\n\n"
-        "این پنل فقط برای حساب مالک ربات است (خصوصی یا گروه).\n"
+        "🛠️ <b>پنل تنظیمات Astra</b>\n\n"
+        "این پنل فقط برای حساب مالک ربات در چت خصوصی است.\n"
         "یک گروه را انتخاب کن.\n"
         "فرمان‌های مالک: /adminstats، /adjust، /broadcast و /ownerhelp برای قدرت‌های ویژه",
         reply_markup=owner_groups_keyboard(groups),
@@ -158,20 +189,10 @@ async def owner_toggle(callback: CallbackQuery, db: Database, bot: Bot, owner_id
         return
     new_value = "0" if settings[key] == "1" else "1"
     if key == "real_mutes_enabled" and new_value == "1":
-        try:
-            chat = await bot.get_chat(chat_id)
-            if chat.type != "supergroup":
-                await callback.answer("سکوت واقعی فقط در سوپرگروه قابل استفاده است.", show_alert=True)
-                return
-            me = await bot.get_me()
-            member = await bot.get_chat_member(chat_id, me.id)
-            if member.status != "administrator" or not getattr(member, "can_restrict_members", False):
-                await callback.answer("اول به ربات دسترسی محدود کردن اعضا بده و دوباره امتحان کن.", show_alert=True)
-                return
-        except TelegramAPIError:
-            await callback.answer("وضعیت دسترسی ربات قابل بررسی نیست؛ تنظیم روشن نشد.", show_alert=True)
+        allowed, reason = await real_mute_permissions_ok(bot, chat_id)
+        if not allowed:
+            await callback.answer(reason, show_alert=True)
             return
-    if key == "real_mutes_enabled" and new_value == "1":
         await db.reset_real_mute_consents(chat_id)
     await db.set_setting(chat_id, key, new_value)
     await db.audit(chat_id, f"owner_toggle_{key}", actor_id=callback.from_user.id, details=new_value)
@@ -205,6 +226,7 @@ async def owner_cycle(callback: CallbackQuery, db: Database, owner_id: int) -> N
         "attendance_probability": ["0.4", "0.5", "0.6"],
         "attendance_reward_multiplier": ["0.5", "1", "1.5", "2"],
         "event_frequency_hours": ["6", "12", "24", "48", "72", "168"],
+        "event_chance_percent": ["10", "25", "50", "100"],
         "event_duration_minutes": ["15", "30", "60", "120", "240"],
         "event_reward_coins": ["5", "10", "20", "50"],
         "event_reward_xp": ["5", "15", "25", "50"],
@@ -247,7 +269,7 @@ async def owner_stats(message: Message, db: Database, owner_id: int) -> None:
         return
     stats = await db.statistics()
     await message.answer(
-        "📊 <b>آمار Sampadac</b>\n"
+        "📊 <b>آمار Astra</b>\n"
         f"گروه‌ها: {stats['groups']} | بازیکنان: {stats['players']}\n"
         f"مجموع XP: {stats['xp']} | موجودی سکه‌ها: {stats['coins']}\n"
         f"چالش‌های انجام‌شده: {stats['challenges']}\n"
@@ -298,7 +320,7 @@ async def owner_broadcast(message: Message, command: CommandObject, bot: Bot, db
     failed = 0
     for group in await db.groups():
         try:
-            await bot.send_message(int(group["chat_id"]), f"📢 <b>اطلاعیهٔ Sampadac</b>\n\n{escaped}")
+            await bot.send_message(int(group["chat_id"]), f"📢 <b>اطلاعیهٔ Astra</b>\n\n{escaped}")
             sent += 1
         except TelegramAPIError:
             failed += 1
@@ -319,6 +341,9 @@ async def owner_give(message: Message, command: CommandObject, db: Database, own
         xp_delta = int(rest[1]) if len(rest) > 1 else 0
     except ValueError:
         await message.answer("مقدار سکه و XP باید عدد باشد.")
+        return
+    if abs(coins_delta) > 100_000 or abs(xp_delta) > 100_000:
+        await message.answer("مقدار تغییر نمی‌تواند بیشتر از ۱۰۰٬۰۰۰ باشد.")
         return
     if not await db.change_balance(
         chat_id, user_id, coins_delta=coins_delta, xp_delta=xp_delta,
@@ -476,6 +501,8 @@ async def owner_forceevent(message: Message, command: CommandObject, db: Databas
         await message.answer(f"فرمت: /forceevent event_key [minutes]\nرویدادها: {', '.join(GROUP_EVENTS)}")
         return
     chat_id, rest = chat_target
+    if not await ensure_owner_group(message, db, chat_id):
+        return
     event_key = rest[0].lower()
     if event_key not in GROUP_EVENTS:
         await message.answer(f"رویداد نامعتبر است. رویدادها: {', '.join(GROUP_EVENTS)}")
@@ -489,6 +516,7 @@ async def owner_forceevent(message: Message, command: CommandObject, db: Databas
     result = await db.start_event_now(
         chat_id, event_key, duration_minutes=minutes,
         reward_coins=int(settings["event_reward_coins"]), reward_xp=int(settings["event_reward_xp"]),
+        frequency_hours=int(settings["event_frequency_hours"]),
     )
     if not result:
         await message.answer("شروع رویداد ناموفق بود.")
@@ -502,7 +530,9 @@ async def owner_forceevent(message: Message, command: CommandObject, db: Databas
     )
 
 @router.message(Command("setsetting"))
-async def owner_setsetting(message: Message, command: CommandObject, db: Database, owner_id: int) -> None:
+async def owner_setsetting(
+    message: Message, command: CommandObject, db: Database, owner_id: int, bot: Bot | None = None,
+) -> None:
     if not is_owner_message(message, owner_id):
         return
     parts = (command.args or "").split()
@@ -512,10 +542,19 @@ async def owner_setsetting(message: Message, command: CommandObject, db: Databas
         return
     chat_id, rest = chat_target
     key, value = rest[0], rest[1]
+    if not await ensure_owner_group(message, db, chat_id):
+        return
+    if key == "real_mutes_enabled" and value == "1" and bot is not None:
+        allowed, reason = await real_mute_permissions_ok(bot, chat_id)
+        if not allowed:
+            await message.answer(reason)
+            return
     try:
         await db.set_setting(chat_id, key, value)
     except ValueError as exc:
         await message.answer(f"تنظیم نامعتبر: {html.escape(str(exc))}")
         return
+    if key in {"real_mutes_enabled", "real_mute_minutes"}:
+        await db.reset_real_mute_consents(chat_id)
     await db.audit(chat_id, "owner_setsetting", actor_id=owner_id, details=f"{key}={value}")
     await message.answer(f"⚙️ {key} = {value} ذخیره شد.")

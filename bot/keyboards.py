@@ -94,6 +94,7 @@ def owner_group_keyboard(chat_id: int, values: dict[str, str], title: str) -> In
         [InlineKeyboardButton(text=f"🎲 شانس حضور: {values['attendance_probability']}", callback_data=f"owner:cycle:attendance_probability:{chat_id}")],
         [InlineKeyboardButton(text=f"🎁 ضریب پاداش حضور: ×{values['attendance_reward_multiplier']}", callback_data=f"owner:cycle:attendance_reward_multiplier:{chat_id}")],
         [InlineKeyboardButton(text=f"⏰ فاصلهٔ رویداد: {values['event_frequency_hours']} ساعت", callback_data=f"owner:cycle:event_frequency_hours:{chat_id}")],
+        [InlineKeyboardButton(text=f"🎲 شانس رویداد: {values['event_chance_percent']}%", callback_data=f"owner:cycle:event_chance_percent:{chat_id}")],
         [InlineKeyboardButton(text=f"⌛ مدت رویداد: {values['event_duration_minutes']} دقیقه", callback_data=f"owner:cycle:event_duration_minutes:{chat_id}")],
         [InlineKeyboardButton(text=f"🎁 پاداش رویداد: {values['event_reward_coins']} سکه", callback_data=f"owner:cycle:event_reward_coins:{chat_id}")],
         [InlineKeyboardButton(text=f"✨ XP رویداد: {values['event_reward_xp']}", callback_data=f"owner:cycle:event_reward_xp:{chat_id}")],
