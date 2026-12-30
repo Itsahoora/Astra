@@ -9,7 +9,7 @@ import pytest
 
 from bot.config import load_settings
 from bot.handlers.group import _last_command_at, is_rate_limited
-from bot.main import SecretRedactingFilter, make_error_handler
+from bot.main import OwnerContextMiddleware, SecretRedactingFilter, make_error_handler
 
 VALID_TOKEN = "123456789:" + "A" * 35
 
@@ -18,6 +18,7 @@ VALID_TOKEN = "123456789:" + "A" * 35
 def isolated_env(monkeypatch):
     monkeypatch.setenv("BOT_TOKEN", VALID_TOKEN)
     monkeypatch.setenv("OWNER_TELEGRAM_ID", "42")
+    monkeypatch.setenv("OWNER_TELEGRAM_IDS", "")
     monkeypatch.setenv("DATABASE_PATH", "./data/test.sqlite3")
     monkeypatch.setenv("LOG_LEVEL", "INFO")
 
@@ -26,6 +27,7 @@ def test_load_settings_accepts_valid_configuration():
     settings = load_settings()
     assert settings.bot_token == VALID_TOKEN
     assert settings.owner_id == 42
+    assert settings.owner_ids == frozenset({42})
     assert settings.log_level == "INFO"
     assert settings.database_path == Path("data/test.sqlite3")
 
@@ -51,6 +53,38 @@ def test_load_settings_rejects_invalid_log_level(monkeypatch):
     monkeypatch.setenv("LOG_LEVEL", "LOUD")
     with pytest.raises(RuntimeError, match="LOG_LEVEL"):
         load_settings()
+
+
+def test_load_settings_collects_multiple_owner_ids(monkeypatch):
+    monkeypatch.setenv("OWNER_TELEGRAM_IDS", "42, 99")
+    settings = load_settings()
+    assert settings.owner_id == 42
+    assert settings.owner_ids == frozenset({42, 99})
+
+
+@pytest.mark.parametrize("raw", ["your_numeric_telegram_user_id", "42,abc", "0,99", "-1"])
+def test_load_settings_rejects_invalid_extra_owner_ids(monkeypatch, raw):
+    monkeypatch.setenv("OWNER_TELEGRAM_IDS", raw)
+    with pytest.raises(RuntimeError, match="OWNER_TELEGRAM_IDS"):
+        load_settings()
+
+
+def test_owner_context_middleware_marks_every_configured_owner():
+    async def scenario():
+        middleware = OwnerContextMiddleware(frozenset({42, 99}))
+        seen: list[int] = []
+
+        async def handler(event, data):
+            seen.append(data["owner_id"])
+
+        for user_id in (42, 99, 7, None):
+            sender = SimpleNamespace(id=user_id) if user_id else None
+            event = SimpleNamespace(event=SimpleNamespace(from_user=sender))
+            await middleware(handler, event, {})
+
+        return seen
+
+    assert asyncio.run(scenario()) == [42, 99, -1, -1]
 
 
 def test_secret_redacting_filter_scrubs_token_from_all_record_fields():

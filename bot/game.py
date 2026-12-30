@@ -417,11 +417,14 @@ def challenge_target_allowed(
     target_is_bot: bool,
     target_status: str,
     challenger_status: str = "member",
+    owner_ids: frozenset[int] = frozenset(),
 ) -> bool:
     return (
         challenger_id != target_id
         and challenger_id != owner_id
         and target_id != owner_id
+        and challenger_id not in owner_ids
+        and target_id not in owner_ids
         and not target_is_bot
         and target_status not in {"creator", "administrator", "left", "kicked"}
         and challenger_status not in {"creator", "administrator", "left", "kicked"}

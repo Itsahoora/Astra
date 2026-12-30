@@ -28,7 +28,7 @@ A Persian classroom-themed, group-only RPG bot built with Python and aiogram 3. 
 
 ## Important permission and consent design
 
-- Owner functionality is available **only** to the Telegram user ID in `OWNER_TELEGRAM_ID`. The settings panel and its callback buttons work in the owner's private chat; owner commands also work when the owner sends them in a group. Other members' attempts are silently ignored (message commands) or rejected (panel buttons).
+- Owner functionality is available **only** to the Telegram user IDs in `OWNER_TELEGRAM_ID` and the optional comma-separated `OWNER_TELEGRAM_IDS`. Every configured owner has the same full access: the settings panel and its callback buttons work in the owner's private chat, and owner commands also work when the owner sends them in a group. Other members' attempts are silently ignored (message commands) or rejected (panel buttons).
 - Real group mutes are **off by default**.
 - Players must explicitly send `/accept_mutes` after the owner has enabled real mutes. They can withdraw consent at any time with `/revoke_mutes`. If the owner changes the real-mute duration or re-enables the feature, everyone must opt in again.
 - A real mute can only target an enrolled player who consented, is not a group administrator/creator, and is not the bot owner. The bot checks that it is a Telegram supergroup administrator with `can_restrict_members` before applying the mute.
@@ -79,6 +79,7 @@ Edit `.env`:
 ```dotenv
 BOT_TOKEN=replace_with_botfather_token
 OWNER_TELEGRAM_ID=your_numeric_telegram_user_id
+OWNER_TELEGRAM_IDS=
 DATABASE_PATH=./data/astra.sqlite3
 LOG_LEVEL=INFO
 ```
@@ -138,7 +139,7 @@ The leaderboard has inline category and pagination buttons. Mute commands work i
 
 ## Owner controls
 
-Only the single Telegram account configured by `OWNER_TELEGRAM_ID` can use owner functionality. The owner has **unrestricted access**: every game restriction is bypassed for the owner account (cooldowns, lockouts, feature toggles, challenge targeting), and owner commands work both in the owner's private chat and in groups.
+Only the Telegram accounts configured by `OWNER_TELEGRAM_ID` and `OWNER_TELEGRAM_IDS` can use owner functionality. Every owner has **unrestricted access**: game restrictions are bypassed (cooldowns, lockouts, feature toggles, challenge targeting), and owner commands work both in the owner's private chat and in groups. Audit records identify which owner performed each action.
 
 The `/panel` (private chat) is per-group and controls:
 

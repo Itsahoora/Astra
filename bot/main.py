@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from aiogram import Bot, Dispatcher
+from aiogram import BaseMiddleware, Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import (
@@ -10,6 +10,7 @@ from aiogram.types import (
     BotCommandScopeAllGroupChats,
     BotCommandScopeAllPrivateChats,
     ErrorEvent,
+    TelegramObject,
 )
 
 from .config import load_settings
@@ -56,6 +57,25 @@ def make_error_handler(secret: str):
     return on_error
 
 
+class OwnerContextMiddleware(BaseMiddleware):
+    """Expose the acting user's owner status via `owner_id` for every configured owner.
+
+    Handlers compare `user.id == owner_id`; setting `owner_id` to the acting user's ID
+    only when they are in `owner_ids` grants every configured owner the same access,
+    while non-owners receive a sentinel that matches no Telegram user ID.
+    """
+
+    def __init__(self, owner_ids: frozenset[int]) -> None:
+        super().__init__()
+        self.owner_ids = owner_ids
+
+    async def __call__(self, handler, event: TelegramObject, data: dict) -> object:
+        inner = getattr(event, "event", event)
+        user = getattr(inner, "from_user", None)
+        data["owner_id"] = user.id if user and user.id in self.owner_ids else -1
+        return await handler(event, data)
+
+
 async def main() -> None:
     settings = load_settings()
     logging.basicConfig(
@@ -75,6 +95,7 @@ async def main() -> None:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher()
+    dp.update.outer_middleware(OwnerContextMiddleware(settings.owner_ids))
     dp.errors.register(make_error_handler(settings.bot_token))
     dp.include_router(owner_router)
     dp.include_router(group_router)
@@ -131,6 +152,11 @@ async def main() -> None:
         )
 
         logger.info("Astra is starting")
-        await dp.start_polling(bot, db=db, owner_id=settings.owner_id, allowed_updates=dp.resolve_used_update_types())
+        await dp.start_polling(
+            bot,
+            db=db,
+            owner_ids=settings.owner_ids,
+            allowed_updates=dp.resolve_used_update_types(),
+        )
     finally:
         await bot.session.close()

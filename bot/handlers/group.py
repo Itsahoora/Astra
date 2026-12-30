@@ -245,7 +245,10 @@ async def get_active_player(message: Message, db: Database, owner_id: int = 0):
     return player
 
 
-async def apply_real_mute(bot: Bot, chat_id: int, target_id: int, minutes: int, owner_id: int) -> tuple[bool, str]:
+async def apply_real_mute(
+    bot: Bot, chat_id: int, target_id: int, minutes: int, owner_id: int,
+    owner_ids: frozenset[int] = frozenset(),
+) -> tuple[bool, str]:
     """Mute only an enrolled non-admin player in a supergroup. Fail closed."""
     try:
         chat = await bot.get_chat(chat_id)
@@ -256,7 +259,7 @@ async def apply_real_mute(bot: Bot, chat_id: int, target_id: int, minutes: int, 
         if bot_member.status != "administrator" or not getattr(bot_member, "can_restrict_members", False):
             return False, "ربات دسترسی محدود کردن اعضا را ندارد."
         target = await bot.get_chat_member(chat_id, target_id)
-        if target_id in {bot_user.id, owner_id}:
+        if target_id in {bot_user.id, owner_id} or target_id in owner_ids:
             return False, "کاربر محافظت‌شده است."
         if target.status in {"creator", "administrator", "restricted", "left", "kicked"}:
             return False, "مدیران، سازنده و اعضای خارج‌شده قابل جریمه نیستند."
@@ -423,6 +426,7 @@ async def punish_player(
     settings: dict[str, str],
     *,
     owner_id: int,
+    owner_ids: frozenset[int] = frozenset(),
     selected: str | None = None,
 ) -> str:
     chat_id = message.chat.id
@@ -440,7 +444,7 @@ async def punish_player(
         selected = random.choice(available)
     if selected == "mute":
         minutes = int(settings["real_mute_minutes"])
-        success, detail = await apply_real_mute(bot, chat_id, user_id, minutes, owner_id)
+        success, detail = await apply_real_mute(bot, chat_id, user_id, minutes, owner_id, owner_ids)
         if success:
             await db.audit(chat_id, "real_mute", target_id=user_id, details=f"{minutes} minutes")
             return f"🔇 {html.escape(display_name(message.from_user))} برای {minutes} دقیقه از چت سکوت گرفت!"
@@ -1209,7 +1213,10 @@ async def use_item_command(message: Message, command: CommandObject, db: Databas
 
 
 @router.message(Command("challenge"))
-async def challenge_command(message: Message, bot: Bot, db: Database, owner_id: int) -> None:
+async def challenge_command(
+    message: Message, bot: Bot, db: Database, owner_id: int,
+    owner_ids: frozenset[int] = frozenset(),
+) -> None:
     if not message.reply_to_message or not message.reply_to_message.from_user:
         await message.answer("برای چالش، روی پیام بازیکن موردنظرت ریپلای کن و /challenge بفرست.")
         return
@@ -1230,7 +1237,9 @@ async def challenge_command(message: Message, bot: Bot, db: Database, owner_id: 
     except TelegramAPIError:
         await message.answer("برای بررسی امن وضعیت مدیر حریف، ربات باید مدیر گروه باشد.")
         return
-    owner_involved = owner_id in {message.from_user.id, target_user.id}
+    owner_involved = bool(owner_ids & {message.from_user.id, target_user.id}) or owner_id in {
+        message.from_user.id, target_user.id,
+    }
     if owner_involved:
         # The owner may challenge anyone (and be challenged); only absent members are excluded.
         if target_member.status in {"left", "kicked"} or challenger_member.status in {"left", "kicked"}:
@@ -1243,6 +1252,7 @@ async def challenge_command(message: Message, bot: Bot, db: Database, owner_id: 
         target_is_bot=target_user.is_bot,
         target_status=target_member.status,
         challenger_status=challenger_member.status,
+        owner_ids=owner_ids,
     ):
         await message.answer("مدیران و سازندهٔ گروه را نمی‌توان به چالش دعوت کرد.")
         return
@@ -1265,7 +1275,10 @@ async def challenge_command(message: Message, bot: Bot, db: Database, owner_id: 
 
 
 @router.callback_query(F.data.startswith("challenge:"))
-async def challenge_callback(callback: CallbackQuery, bot: Bot, db: Database, owner_id: int) -> None:
+async def challenge_callback(
+    callback: CallbackQuery, bot: Bot, db: Database, owner_id: int,
+    owner_ids: frozenset[int] = frozenset(),
+) -> None:
     try:
         _, action, raw_id = callback.data.split(":", 2)
         challenge_id = int(raw_id)
@@ -1283,7 +1296,9 @@ async def challenge_callback(callback: CallbackQuery, bot: Bot, db: Database, ow
         await callback.answer("گزینهٔ نامعتبر.", show_alert=True)
         return
     settings = await db.settings(challenge["chat_id"])
-    owner_involved = owner_id in {challenge["challenger_id"], challenge["target_id"]}
+    owner_involved = bool(owner_ids & {challenge["challenger_id"], challenge["target_id"]}) or owner_id in {
+        challenge["challenger_id"], challenge["target_id"],
+    }
     if (settings["game_enabled"] != "1" or settings["pvp_enabled"] != "1") and not owner_involved:
         await db.finish_challenge(challenge_id, "cancelled")
         await callback.answer("چالش‌ها در حال حاضر غیرفعال هستند.", show_alert=True)
@@ -1319,6 +1334,7 @@ async def challenge_callback(callback: CallbackQuery, bot: Bot, db: Database, ow
         target_is_bot=False,
         target_status=right_member.status,
         challenger_status=left_member.status,
+        owner_ids=owner_ids,
     ) or left_member.status in {"creator", "administrator", "left", "kicked"}:
         await db.finish_challenge(challenge_id, "cancelled")
         await callback.answer("مالک، مدیران یا اعضای خارج‌شده در چالش شرکت نمی‌کنند.", show_alert=True)
@@ -1375,7 +1391,10 @@ async def challenge_callback(callback: CallbackQuery, bot: Bot, db: Database, ow
 
 
 @router.message(F.chat.type.in_({"group", "supergroup"}), F.text.casefold().in_({"استاد حاضر", "حاضر"}))
-async def attendance_message(message: Message, bot: Bot, db: Database, owner_id: int) -> None:
+async def attendance_message(
+    message: Message, bot: Bot, db: Database, owner_id: int,
+    owner_ids: frozenset[int] = frozenset(),
+) -> None:
     if not message.from_user or message.from_user.is_bot:
         return
     await register_current_group(message, db)
@@ -1488,7 +1507,9 @@ async def attendance_message(message: Message, bot: Bot, db: Database, owner_id:
     elif outcome["status"] == "escaped":
         await message.reply("❌ استاد گفت: امروز نه!\n🏃 با مهارت فرارت از محرومیت داخل بازی جان سالم به در بردی!")
     else:
-        result = await punish_player(message, bot, db, player, settings, owner_id=owner_id, selected=selected)
+        result = await punish_player(
+            message, bot, db, player, settings, owner_id=owner_id, owner_ids=owner_ids, selected=selected,
+        )
         await message.reply(f"❌ استاد گفت: امروز نه!\n{result}")
     await notify_achievements(message, db, settings)
 
