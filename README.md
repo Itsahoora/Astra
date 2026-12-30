@@ -28,14 +28,14 @@ A Persian classroom-themed, group-only RPG bot built with Python and aiogram 3. 
 
 ## Important permission and consent design
 
-- Owner functionality is available **only** to the Telegram user IDs in `OWNER_TELEGRAM_ID` and the optional comma-separated `OWNER_TELEGRAM_IDS`. Every configured owner has the same full access: the settings panel and its callback buttons work in the owner's private chat, and owner commands also work when the owner sends them in a group. Other members' attempts are silently ignored (message commands) or rejected (panel buttons).
+- Owner functionality is available **only** to the Telegram user ID in `OWNER_TELEGRAM_ID`. The settings panel and its callback buttons work in the owner's private chat; owner commands also work when the owner sends them in a group. Other members' attempts are silently ignored (message commands) or rejected (panel buttons).
 - Real group mutes are **off by default**.
 - Players must explicitly send `/accept_mutes` after the owner has enabled real mutes. They can withdraw consent at any time with `/revoke_mutes`. If the owner changes the real-mute duration or re-enables the feature, everyone must opt in again.
 - A real mute can only target an enrolled player who consented, is not a group administrator/creator, and is not the bot owner. The bot checks that it is a Telegram supergroup administrator with `can_restrict_members` before applying the mute.
 - The direct `/mute` and `/unmute` moderation commands are separate from game punishments: the invoker must be a group administrator with **Restrict members**, and the bot must also have that permission. These commands do not require player enrollment or game mute consent.
 - Real mutes are temporary (1–10 minutes) and Telegram automatically expires the restriction. If Telegram refuses a mute and in-game lockout is enabled, the bot falls back to the in-game lockout instead.
 - The bot does not need every administrator permission. Grant only **Restrict members** if you want the real-mute feature. For the rest of the game, add it as a group member or administrator according to your group's needs.
-- Group administrators with **Restrict members** can reply to a user's message with `/mute 30m` (also accepts `2h` or `1d`, up to 30 days) or `/unmute`. These commands apply to Telegram group membership directly and do not require game enrollment or `/accept_mutes`.
+- Group administrators with **Restrict members** can reply to a user's message with `/mute 30m` (also accepts `2h` or `1d`, up to 30 days) or `/unmute`. These commands apply to Telegram group membership directly and do not require player enrollment or `/accept_mutes`.
 - Challenges are score-based in-game contests. A target must accept before one can begin.
 
 Telegram documents `restrictChatMember` as a supergroup operation requiring administrator rights and the appropriate restriction permission: <https://core.telegram.org/bots/api#restrictchatmember>.
@@ -69,7 +69,7 @@ Linux / macOS:
 python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 cp .env.example .env
 $EDITOR .env
 ```
@@ -79,7 +79,6 @@ Edit `.env`:
 ```dotenv
 BOT_TOKEN=replace_with_botfather_token
 OWNER_TELEGRAM_ID=your_numeric_telegram_user_id
-OWNER_TELEGRAM_IDS=
 DATABASE_PATH=./data/astra.sqlite3
 LOG_LEVEL=INFO
 ```
@@ -139,7 +138,7 @@ The leaderboard has inline category and pagination buttons. Mute commands work i
 
 ## Owner controls
 
-Only the Telegram accounts configured by `OWNER_TELEGRAM_ID` and `OWNER_TELEGRAM_IDS` can use owner functionality. Every owner has **unrestricted access**: game restrictions are bypassed (cooldowns, lockouts, feature toggles, challenge targeting), and owner commands work both in the owner's private chat and in groups. Audit records identify which owner performed each action.
+Only the single Telegram account configured by `OWNER_TELEGRAM_ID` can use owner functionality. The owner has **unrestricted access**: every game restriction is bypassed for the owner account (cooldowns, lockouts, feature toggles, challenge targeting), and owner commands work both in the owner's private chat and in groups.
 
 The `/panel` (private chat) is per-group and controls:
 
@@ -161,10 +160,10 @@ Owner commands (`/ownerhelp` shows the full reference in-chat):
 | `/give [user_id] coins [xp]` | Give (or remove) coins/XP; in groups, reply to the target instead of passing an ID |
 | `/setpoints [user_id] N` | Set a player's points |
 | `/setskill [user_id] skill 0-10` | Set any skill level directly |
-| `/grant [user_id] tag\|all` | Grant profile tags for free |
-| `/unlock [user_id] achievement\|all` | Unlock achievements |
+| `/grant [user_id] tag\\|all` | Grant profile tags for free |
+| `/unlock [user_id] achievement\\|all` | Unlock achievements |
 | `/giveitem [user_id] item [count]` | Add items to a player's inventory |
-| `/resetcooldown [user_id\|all]` | Clear cooldowns and in-game lockouts |
+| `/resetcooldown [user_id\\|all]` | Clear cooldowns and in-game lockouts |
 | `/forceevent event_key [minutes]` | Start any group event immediately |
 | `/setsetting key value` | Change any group setting from a command |
 
@@ -189,6 +188,10 @@ python -m compileall -q bot tests run.py
 python -m ruff check .
 python -m pytest -q
 ```
+
+## Run temporarily with GitHub Actions
+
+Start the **Run Astra bot** workflow on demand from the repository's **Actions** tab. Before the first run, add `BOT_TOKEN` and `OWNER_TELEGRAM_ID` as repository Actions secrets. Choose 1, 5, or 10 minutes; the default is 10. The bot uses the runner's temporary filesystem, so its SQLite database is discarded when the job ends. This is for short runs, not continuous hosting.
 
 ## Collaboration
 
